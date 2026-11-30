@@ -14,7 +14,7 @@ npm run typecheck
 npm run synth
 ```
 
-`synth` genera `cdk.out/Proyectoinfrainicial.template.json` localmente. La síntesis no inicia recursos en AWS ni ejecuta Textract.
+`synth` genera `cdk.out/FinanzasClarasCdk.template.json` localmente. La síntesis no inicia recursos en AWS ni ejecuta Textract.
 
 ## Antes de cualquier despliegue
 
