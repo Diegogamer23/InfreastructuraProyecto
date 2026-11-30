@@ -92,6 +92,10 @@ La persona puede tomar una foto, elegir una imagen/PDF o, si instaló la aplicac
 
 La explicación de implementación, límites y costo está en [`receipt-import.md`](receipt-import.md).
 
+## Scaffold de CDK
+
+El directorio [`cdk/`](cdk/README.md) contiene un scaffold TypeScript que incluye esta plantilla y conserva sus logical IDs. Su síntesis local ya fue validada; todavía no está desplegado y no sustituye al flujo actual de CloudFormation. Antes de usarlo para actualizar la pila existente, revisa `cdk diff`, confirma la cuenta y región, y valida cualquier reemplazo o eliminación.
+
 ## Actualizar la infraestructura
 
 Desde la raíz del repositorio, crea una plantilla empaquetada con un bucket privado de artefactos en `us-east-1`:

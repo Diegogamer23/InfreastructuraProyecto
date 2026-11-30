@@ -1,0 +1,21 @@
+{
+  "name": "finanzas-claras-cdk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Scaffold CDK que conserva los recursos y logical IDs de la pila existente de Finanzas Claras.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "synth": "cdk synth FinanzasClarasCdk",
+    "diff": "cdk diff FinanzasClarasCdk"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.278.0",
+    "constructs": "^10.4.2"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "aws-cdk": "2.1149.0",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3"
+  }
+}
