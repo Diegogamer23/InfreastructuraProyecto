@@ -1,6 +1,6 @@
 # Evidencia de publicación — 1 de diciembre de 2026
 
-Verificación inicial a las 19:07:34 UTC; se volvió a comprobar el estado publicado a las 21:04 UTC (16:04, America/Cancun). No se incluyen tokens, identificadores de usuario, contenido del ticket ni contraseñas.
+Verificación inicial a las 19:07:34 UTC; estado publicado revalidado a las 21:04 UTC y diagnóstico IAM/región/costo revalidado a las 21:48 UTC (16:48, America/Cancun). No se incluyen tokens, identificadores de usuario, contenido del ticket ni contraseñas.
 
 ## CloudFormation y recursos
 
@@ -41,8 +41,8 @@ La plantilla empaquetada se cargó con cifrado AES256; AWS confirmó su existenc
 - El objeto sintético se eliminó tras comprobar carga y lectura.
 - Una única llamada de Lambda al flujo de análisis llegó a Textract AnalyzeExpense y recibió SubscriptionRequiredException. No se obtuvo borrador y no se repitió el análisis.
 - AWS documenta `OptInRequired` como un servicio que necesita habilitación para la cuenta ([errores comunes de Textract](https://docs.aws.amazon.com/textract/latest/APIReference/CommonErrors.html)). El código de DemoFunction traduce tanto `OptInRequired` como `SubscriptionRequiredException` a HTTP 503; la prueba unitaria cubre ambos códigos. Lambda se modificó en 2026-12-01 19:31:13 UTC, y su `CodeSha256` coincide con el ZIP local. Las tres rutas de tickets volvieron a responder 401 sin JWT después del cambio.
-- A las 19:20 UTC, Cost Explorer para Amazon Textract en el periodo 2026-12-01 a 2026-12-02 (fin exclusivo) devolvió USD 0.00 y UsageQuantity 0, con Estimated=true. Es una estimación del mismo día, no una factura final. No hay una página procesada confirmada.
-- IAM incluye `textract:AnalyzeExpense` y el bucket y Lambda están en `us-east-1`; esos permisos y la región se comprobaron. No se repitió la llamada fallida.
+- Cost Explorer para Amazon Textract en el periodo 2026-12-01 a 2026-12-02 (fin exclusivo) devolvió USD 0.00 y UsageQuantity 0, con `Estimated=true`, tanto a las 19:20 como a las 21:48 UTC. Es una estimación del mismo día, no una factura final. No hay una página procesada confirmada.
+- Simulación IAM actual: `textract:AnalyzeExpense` = `allowed`. El catálogo regional de AWS devuelve `isAvailableIn` para `Textract+AnalyzeExpense` en `us-east-1`. El error observado `SubscriptionRequiredException` no figura en los errores publicados de [AnalyzeExpense](https://docs.aws.amazon.com/textract/latest/APIReference/API_AnalyzeExpense.html) ni en [Common Error Types](https://docs.aws.amazon.com/textract/latest/APIReference/CommonErrors.html). No se cambió IAM, no se repitió el análisis ni se intentó habilitar el servicio.
 - La consulta AWS Price List API del 1 de diciembre devolvió USD 0.01 por página en us-east-1 hasta el primer millón y USD 0.008 después. No hay AWS Budgets ni alertas configurados.
 - En la verificación final a las 21:04 UTC las tres rutas sin JWT volvieron a responder 401; API Gateway mantiene `AuthorizationType=JWT` con el authorizer de Cognito.
 
@@ -55,3 +55,4 @@ La prueba de acceso sin token y la prueba sintética con claim de usuario no equ
 - CloudFormation: `cfn-lint --non-zero-exit-code error Proyecto_Infra/template.packaged.yaml` pasó. Sobre la fuente se reportaron solo tres advertencias `W3002` de CodeUri local, con código de salida 0.
 - El build usó las tres variables públicas de frontend/.env.example; no se versionaron archivos .env.
 - Al preparar esta evidencia, `main` local llevaba tres commits de la función por delante de `origin/main`; GitHub no otorgaba permiso Write a la cuenta conectada. Los recursos AWS ya estaban desplegados desde artefactos empaquetados; el push Git seguía pendiente.
+- Tras obtener Write, se subieron los cuatro commits pendientes sin force y se confirmó el 1 de diciembre a las 21:49 UTC que `main` y `origin/main` coincidían en `12d8b6e70bdf5699d80833f81e26cedc46f5b420`.

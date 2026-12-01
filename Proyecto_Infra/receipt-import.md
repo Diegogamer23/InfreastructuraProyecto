@@ -45,18 +45,19 @@ Los archivos compartidos se mantienen temporalmente en el navegador hasta abrir 
 - cfn-lint --non-zero-exit-code error pasó sobre la plantilla empaquetada final.
 - Las rutas nuevas aparecen protegidas con JWT; llamadas sin JWT a las tres rutas devolvieron 401.
 - Con un PDF sintético de una página se comprobó carga S3 (HTTP 204), cifrado AES256, lectura del propietario (HTTP 200) y respuesta 404 para otra identidad. El objeto se eliminó tras la prueba.
-- La única solicitud a Textract terminó con SubscriptionRequiredException y no devolvió borrador. No se repitió el análisis. La escritura de un movimiento real no se probó.
+- La única solicitud a Textract terminó con `SubscriptionRequiredException` y no devolvió borrador. No se repitió el análisis. La escritura de un movimiento real no se probó.
+- Revalidación AWS a las 21:48 UTC: `SimulatePrincipalPolicy` devuelve `allowed` para `textract:AnalyzeExpense` y el catálogo regional devuelve `isAvailableIn` para `Textract+AnalyzeExpense` en `us-east-1`. El error observado `SubscriptionRequiredException` no aparece entre los errores documentados de [AnalyzeExpense](https://docs.aws.amazon.com/textract/latest/APIReference/API_AnalyzeExpense.html) ni en [Common Error Types](https://docs.aws.amazon.com/textract/latest/APIReference/CommonErrors.html). La evidencia no apunta a una denegación IAM ni a una región no disponible; no se repitió la solicitud ni se intentó habilitar el servicio.
 - Después de la actualización final de Lambda, las tres rutas volvieron a responder HTTP 401 sin JWT.
 
 ## Coste y situación de Textract
 
-La única solicitud de prueba a AnalyzeExpense ocurrió el 1 de diciembre de 2026 y devolvió SubscriptionRequiredException antes de producir un borrador. Cost Explorer se consultó ese día para Amazon Textract y devolvió USD 0.00 y UsageQuantity 0, con `Estimated=true` para el periodo 2026-12-01 (fin exclusivo 2026-12-02). Es una estimación provisional, no la factura final; no hay una página procesada confirmada.
+La única solicitud de prueba a AnalyzeExpense ocurrió el 1 de diciembre de 2026 y devolvió `SubscriptionRequiredException` antes de producir un borrador. Cost Explorer se consultó ese día para Amazon Textract y devolvió USD 0.00 y UsageQuantity 0, con `Estimated=true` para el periodo 2026-12-01 (fin exclusivo 2026-12-02). La reconsulta de las 21:48 UTC mantuvo el mismo resultado. Es una estimación provisional, no la factura final; no hay una página procesada confirmada.
 
 La consulta regional de AWS Price List API para Textract AnalyzeExpense en US East (N. Virginia) confirmó USD 0.01 por página hasta el primer millón y USD 0.008 por página después. La página de precios de AWS describe además una oferta de 100 páginas mensuales para clientes nuevos durante los primeros tres meses; no se verificó que esta cuenta califique. Cost Explorer mostró USD 0.00 y uso 0 para el día de la prueba, con `Estimated=true`; no es una factura final. La llamada de prueba falló antes de devolver un resultado y no hay una página procesada confirmada. [AWS Textract Pricing](https://aws.amazon.com/textract/pricing/).
 
 ## Qué falta para completar el flujo
 
-1. Resolver la respuesta `SubscriptionRequiredException` de Textract y, cuando el servicio responda, comprobar AnalyzeExpense con un solo ticket sintético. No se repitió la solicitud en esta revisión.
+1. El servicio debe dejar de devolver `SubscriptionRequiredException` antes de que pueda verificarse el borrador. En esta revisión no se encontró una corrección documentada de IAM o región; no se repitió la solicitud ni se intentó habilitar el servicio. Si el servicio vuelve a responder, se usará como máximo un único ticket sintético.
 2. Obtener una sesión Cognito de demostración aislada para probar el recorrido autorizado desde el navegador y, si se requiere, el guardado en una tabla de prueba.
 3. Probar Web Share Target en un dispositivo con Finanzas Claras instalada. En navegadores no compatibles se mantiene la cámara y la selección normal de archivos.
 

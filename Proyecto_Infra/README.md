@@ -36,7 +36,7 @@ El diagrama editable está en [architecture.mmd](architecture.mmd). Incluye la c
 | Lambda BudgetsFunction | Consulta y guarda presupuestos. |
 | Lambda CardsFunction | Consulta y guarda tarjetas manuales; no persiste PAN/CVV. |
 | DynamoDB | Tres tablas existentes, PAY_PER_REQUEST; el usuario se guarda bajo el claim sub. |
-| Amazon Textract | `AnalyzeExpense` está configurado y el rol tiene `textract:AnalyzeExpense`; la única llamada de prueba recibió `SubscriptionRequiredException`. IAM y región se verificaron; no se obtuvo borrador. DemoFunction también traduce `OptInRequired` a un error 503 recuperable. |
+| Amazon Textract | `AnalyzeExpense` está configurado. IAM simula `allowed` y el catálogo regional confirma `isAvailableIn` en `us-east-1`; la única llamada recibió `SubscriptionRequiredException`, error no listado en la referencia de AnalyzeExpense. No se obtuvo borrador ni se repitió la llamada. DemoFunction traduce `OptInRequired` y `SubscriptionRequiredException` a HTTP 503. |
 | CloudWatch Logs | Retención configurada en siete días. |
 | CloudFormation | Administra la API, Cognito, Lambdas, tablas, roles, bucket y rutas. |
 
