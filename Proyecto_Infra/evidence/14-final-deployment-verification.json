@@ -148,10 +148,10 @@
   ],
   "cardsInvokePermissions": [
     {
-      "sourceArn": "arn:aws:execute-api:us-east-1:014675907640:3wsywaa6oh/*/GET/cards"
+      "sourceArn": "arn:aws:execute-api:us-east-1:<redacted>:3wsywaa6oh/*/GET/cards"
     },
     {
-      "sourceArn": "arn:aws:execute-api:us-east-1:014675907640:3wsywaa6oh/*/POST/cards"
+      "sourceArn": "arn:aws:execute-api:us-east-1:<redacted>:3wsywaa6oh/*/POST/cards"
     }
   ],
   "cardsLambdaSmokeTests": [

@@ -2,12 +2,12 @@
 
 ## Estado comprobado al 1 de diciembre de 2026
 
-La pila y el sitio se comprobaron directamente después de la publicación. La infraestructura de tickets está desplegada; el análisis de Textract sigue condicionado por el acceso de la cuenta AWS.
+La pila y el sitio se comprobaron directamente después de la publicación. La infraestructura de tickets está desplegada. La única solicitud sintética a Textract terminó con `SubscriptionRequiredException`, así que no se obtuvo un borrador.
 
 | Parte | Estado comprobado |
 |---|---|
-| Cuenta y región | AWS 014675907640, us-east-1 |
-| CloudFormation Proyectoinfrainicial | UPDATE_COMPLETE, 38 recursos; última actualización 2026-12-01 19:31:07 UTC |
+| Cuenta y región | Identidad AWS verificada mediante AWS Core; ID omitido de la documentación pública. Región `us-east-1`. |
+| CloudFormation Proyectoinfrainicial | UPDATE_COMPLETE, 38 recursos; última actualización 2026-12-01 21:01:54 UTC |
 | API Gateway HTTP API | 9 rutas; las 3 rutas de tickets usan el JWT authorizer de Cognito |
 | Lambda | 3 funciones Python 3.12; DemoFunction tiene timeout de 30 s |
 | Tablas bajo demanda | TransactionsTable, CardsTable y BudgetsTable; no se reemplazaron |
@@ -17,7 +17,7 @@ La pila y el sitio se comprobaron directamente después de la publicación. La i
 | Bucket del sitio | finanzas-claras-web--20261109-4826, publicado fuera de CloudFormation |
 | GoalsTable | Sigue separada de la pila; no se consultó ni modificó |
 
-La extensión agrega siete recursos al inventario que tenía 31: bucket y política privada, integración, permiso y tres rutas. Los change sets no propusieron borrar o reemplazar tablas, Cognito u otros recursos con datos. La última actualización solo cambió el código de DemoFunction y sus integraciones; se revisó sin reemplazos.
+El inventario de CloudFormation confirma 38 recursos: los 31 anteriores y siete recursos nuevos para tickets (bucket y política privada, integración, permiso y tres rutas). Los eventos confirman que se crearon el 1 de diciembre entre 18:41 y 18:42 UTC. La actualización de 19:31 UTC solo actualizó `DemoFunction`; no cambió el inventario. El change set se revisó sin reemplazos ni eliminaciones de tablas, Cognito u otros recursos con datos. Los commits locales relacionados todavía no estaban en `origin/main` durante esta verificación: el despliegue de AWS se hizo directamente desde artefactos empaquetados.
 
 La evidencia resumida está en [evidence/16-receipts-deployment-2026-12-01.md](evidence/16-receipts-deployment-2026-12-01.md).
 
@@ -36,7 +36,7 @@ El diagrama editable está en [architecture.mmd](architecture.mmd). Incluye la c
 | Lambda BudgetsFunction | Consulta y guarda presupuestos. |
 | Lambda CardsFunction | Consulta y guarda tarjetas manuales; no persiste PAN/CVV. |
 | DynamoDB | Tres tablas existentes, PAY_PER_REQUEST; el usuario se guarda bajo el claim sub. |
-| Amazon Textract | AnalyzeExpense está configurado, pero la única llamada de prueba recibió SubscriptionRequiredException; no se obtuvo borrador. DemoFunction también traduce OptInRequired a un error 503 recuperable. |
+| Amazon Textract | `AnalyzeExpense` está configurado y el rol tiene `textract:AnalyzeExpense`; la única llamada de prueba recibió `SubscriptionRequiredException`. IAM y región se verificaron; no se obtuvo borrador. DemoFunction también traduce `OptInRequired` a un error 503 recuperable. |
 | CloudWatch Logs | Retención configurada en siete días. |
 | CloudFormation | Administra la API, Cognito, Lambdas, tablas, roles, bucket y rutas. |
 
@@ -79,6 +79,7 @@ API base: https://3wsywaa6oh.execute-api.us-east-1.amazonaws.com
 - La llamada única de prueba a Textract devolvió SubscriptionRequiredException; no produjo borrador. No se repitió. Cost Explorer reportó USD 0.00 estimados y uso 0 para Textract el 1 de diciembre; la cifra del mismo día es provisional, no una factura final.
 - No se confirmó una sesión Cognito de demostración aislada. Por eso no se probó una llamada autorizada desde el navegador ni se guardó un movimiento en AWS. La asociación de receiptId e impuestos se cubre con pruebas unitarias.
 - Web Share Target está configurado y sus archivos se sirven, pero solo aparece cuando la app web está instalada y el navegador/sistema admite Web Share Target. No se probó desde un teléfono.
+- No hay AWS Budgets ni alertas de presupuesto configurados.
 
 ## Verificaciones locales
 
@@ -95,6 +96,8 @@ El recorte de noviembre retiró PlanningFunction, sus rutas y recursos, y dejó 
 
 El scaffold de CDK en [cdk/](cdk/README.md) no está desplegado y no sustituye al flujo actual de CloudFormation.
 
+La consulta AWS Price List API del 1 de diciembre de 2026 devolvió para Textract AnalyzeExpense en us-east-1 USD 0.01 por página hasta el primer millón y USD 0.008 por página después. Cost Explorer mostró USD 0.00 y uso 0 el día de la prueba, con `Estimated=true`; no es una factura final. No hay una página procesada confirmada.
+
 ## Actualizar infraestructura
 
-El despliegue comprobado usa el bucket de artefactos cf-templates-1gdqe4ayik5za-us-east-1 y el prefijo finanzas-claras/receipt-feature-20261130/final/. Cada plantilla empaquetada referencia ZIPs que ya existen bajo sus claves S3. Para futuras actualizaciones, crea un change set, configura WebAppOrigin con el origen del sitio y revisa todas las acciones, especialmente reemplazos o eliminaciones, antes de ejecutarlo.
+El despliegue comprobado usa el bucket de artefactos cf-templates-1gdqe4ayik5za-us-east-1 y el prefijo finanzas-claras/receipt-feature-20261130/final/. La plantilla empaquetada más reciente está bajo `final/update-cards-logs-scope-20261201/template.packaged.yaml` y referencia ZIPs ya existentes cuyo contenido y rutas se comprobaron. El change set `DynamicCardsLogArnScope20261201v1` se revisó con una sola modificación de metadata y sin reemplazos; la pila terminó `UPDATE_COMPLETE` a las 21:02 UTC. Para futuras actualizaciones, configura WebAppOrigin con el origen del sitio y revisa todas las acciones antes de ejecutar.

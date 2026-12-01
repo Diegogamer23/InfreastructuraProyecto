@@ -1,12 +1,13 @@
 # Evidencia de publicación — 1 de diciembre de 2026
 
-Verificación inicial a las 19:07:34 UTC (14:07:34, America/Cancun); Lambda y rutas se revalidaron entre 19:31 y 19:33 UTC. No se incluyen tokens, identificadores de usuario, contenido del ticket ni contraseñas.
+Verificación inicial a las 19:07:34 UTC; se volvió a comprobar el estado publicado a las 21:04 UTC (16:04, America/Cancun). No se incluyen tokens, identificadores de usuario, contenido del ticket ni contraseñas.
 
 ## CloudFormation y recursos
 
-- Cuenta: 014675907640; región: us-east-1.
-- Pila Proyectoinfrainicial: UPDATE_COMPLETE, 38 recursos. Última actualización verificada: 2026-12-01 19:31:07.654 UTC.
-- Se revisó un change set de siete recursos nuevos sin reemplazos ni eliminaciones; las tablas y recursos de Cognito se conservaron. La última actualización usó HandleTextractOptInError20261201v2 y solo modificó DemoFunction, ReceiptsIntegration y TransactionsIntegration (Replacement=False); no tocó tablas, Cognito, CardsFunction ni BudgetsFunction.
+- Cuenta y región se verificaron directamente con AWS Core; el ID de cuenta se omite de la evidencia pública. Región: us-east-1.
+- Pila Proyectoinfrainicial: UPDATE_COMPLETE, 38 recursos. Última actualización verificada: 2026-12-01 21:01:54.517 UTC.
+- El inventario muestra 31 recursos previos más siete de tickets: ReceiptsBucket, ReceiptsBucketPolicy, ReceiptsIntegration, ReceiptsApiInvokePermission y tres rutas. Los eventos confirman su creación el 1 de diciembre entre 18:41 y 18:42 UTC. La actualización HandleTextractOptInError20261201v2 solo actualizó DemoFunction. El change set DynamicCardsLogArnScope20261201v1 después cambió solo metadata de CardsFunctionLoggingPolicy (`Replacement=False`); la pila terminó UPDATE_COMPLETE a las 21:02 UTC. No se reemplazaron ni eliminaron tablas, Cognito u otros recursos con datos.
+- El template activo usa `AWS::Partition`, `AWS::Region` y `AWS::AccountId` para construir los ARN de logs de Cards, con el mismo alcance efectivo. AWS `GetTemplate` confirma que ya no contiene el ID de cuenta literal.
 - Parámetro WebAppOrigin=https://d32bc7tq7qvtgu.cloudfront.net.
 - Rutas POST /receipts/upload-url, POST /receipts/analyze y GET /receipts/{receiptId}: cada una aparece con AuthorizationType=JWT y el authorizer de Cognito existente. Las tres devolvieron 401 sin JWT.
 - Bucket de tickets: proyectoinfrainicial-receiptsbucket-jv1zxmiuajek. AWS confirmó bloqueo público, cifrado AES256, CORS limitado al origen de CloudFront, lifecycle de 30 días para receipts/ y política DenyInsecureTransport.
@@ -15,7 +16,9 @@ Verificación inicial a las 19:07:34 UTC (14:07:34, America/Cancun); Lambda y ru
 
 ## Artefactos Lambda
 
-Prefijo original: s3://cf-templates-1gdqe4ayik5za-us-east-1/finanzas-claras/receipt-feature-20261130/final/. El paquete actualizado de DemoFunction y su plantilla empaquetada están bajo `final/optin-error-20261201/`; CardsFunction y BudgetsFunction conservan sus paquetes del prefijo original.
+Prefijo original: s3://cf-templates-1gdqe4ayik5za-us-east-1/finanzas-claras/receipt-feature-20261130/final/. El paquete actualizado de DemoFunction y su plantilla anterior están bajo `final/optin-error-20261201/`; CardsFunction y BudgetsFunction conservan sus paquetes del prefijo original. La plantilla empaquetada que se usó en el cambio de metadata está bajo `final/update-cards-logs-scope-20261201/template.packaged.yaml`; los tres `S3Key` coinciden con ZIP existentes y verificados.
+
+La plantilla empaquetada se cargó con cifrado AES256; AWS confirmó su existencia y tamaño de 21,882 bytes. No se volvieron a subir ZIPs sin cambios: se reutilizaron los tres objetos ya referenciados por CloudFormation.
 
 | Lambda | ZIP | Handler en raíz | CodeSha256 desplegado = hash local base64 |
 |---|---:|---|---|
@@ -28,7 +31,7 @@ Prefijo original: s3://cf-templates-1gdqe4ayik5za-us-east-1/finanzas-claras/rece
 - Bucket del sitio: finanzas-claras-web--20261109-4826.
 - Distribución: EH4B047E53TRH; invalidación I541Q9J7PW4Z5ETK3Z20EE2TVK: Completed.
 - /: 200; /manifest.webmanifest: 200, application/manifest+json, share_target.action=/share-ticket; /share-target-worker.js: 200, application/javascript.
-- Assets hash de JS y CSS: 200 con MIME de JavaScript y CSS.
+- Assets hash de JS y CSS: 200 con MIME de JavaScript y CSS. HTML, manifiesto y assets coinciden byte a byte con el build local actual; no se volvió a subir ni invalidar contenido sin cambios.
 
 ## Prueba sintética limitada
 
@@ -39,12 +42,16 @@ Prefijo original: s3://cf-templates-1gdqe4ayik5za-us-east-1/finanzas-claras/rece
 - Una única llamada de Lambda al flujo de análisis llegó a Textract AnalyzeExpense y recibió SubscriptionRequiredException. No se obtuvo borrador y no se repitió el análisis.
 - AWS documenta `OptInRequired` como un servicio que necesita habilitación para la cuenta ([errores comunes de Textract](https://docs.aws.amazon.com/textract/latest/APIReference/CommonErrors.html)). El código de DemoFunction traduce tanto `OptInRequired` como `SubscriptionRequiredException` a HTTP 503; la prueba unitaria cubre ambos códigos. Lambda se modificó en 2026-12-01 19:31:13 UTC, y su `CodeSha256` coincide con el ZIP local. Las tres rutas de tickets volvieron a responder 401 sin JWT después del cambio.
 - A las 19:20 UTC, Cost Explorer para Amazon Textract en el periodo 2026-12-01 a 2026-12-02 (fin exclusivo) devolvió USD 0.00 y UsageQuantity 0, con Estimated=true. Es una estimación del mismo día, no una factura final. No hay una página procesada confirmada.
+- IAM incluye `textract:AnalyzeExpense` y el bucket y Lambda están en `us-east-1`; esos permisos y la región se comprobaron. No se repitió la llamada fallida.
+- La consulta AWS Price List API del 1 de diciembre devolvió USD 0.01 por página en us-east-1 hasta el primer millón y USD 0.008 después. No hay AWS Budgets ni alertas configurados.
+- En la verificación final a las 21:04 UTC las tres rutas sin JWT volvieron a responder 401; API Gateway mantiene `AuthorizationType=JWT` con el authorizer de Cognito.
 
 La prueba de acceso sin token y la prueba sintética con claim de usuario no equivalen a una sesión Cognito firmada. No se probó un flujo de navegador autenticado ni se escribió un movimiento de prueba en la cuenta financiera.
 
 ## Verificaciones locales
 
-- Backend: 9 pruebas unitarias, todas pasaron.
-- Frontend: npm run lint, npm run build y npm audit pasaron; producción sin vulnerabilidades.
-- CloudFormation: cfn-lint --non-zero-exit-code error sobre template.packaged.yaml: pasó.
+- Backend: 9 pruebas unitarias pasaron y `compileall` terminó sin errores.
+- Frontend: `npm run lint` y `npm run build` con las tres variables públicas de `.env.example` pasaron.
+- CloudFormation: `cfn-lint --non-zero-exit-code error Proyecto_Infra/template.packaged.yaml` pasó. Sobre la fuente se reportaron solo tres advertencias `W3002` de CodeUri local, con código de salida 0.
 - El build usó las tres variables públicas de frontend/.env.example; no se versionaron archivos .env.
+- Al preparar esta evidencia, `main` local llevaba tres commits de la función por delante de `origin/main`; GitHub no otorgaba permiso Write a la cuenta conectada. Los recursos AWS ya estaban desplegados desde artefactos empaquetados; el push Git seguía pendiente.

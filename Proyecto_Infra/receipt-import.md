@@ -52,10 +52,12 @@ Los archivos compartidos se mantienen temporalmente en el navegador hasta abrir 
 
 La única solicitud de prueba a AnalyzeExpense ocurrió el 1 de diciembre de 2026 y devolvió SubscriptionRequiredException antes de producir un borrador. Cost Explorer se consultó ese día para Amazon Textract y devolvió USD 0.00 y UsageQuantity 0, con `Estimated=true` para el periodo 2026-12-01 (fin exclusivo 2026-12-02). Es una estimación provisional, no la factura final; no hay una página procesada confirmada.
 
-La página pública de AWS muestra un ejemplo de USD 0.01 por página para Analyze Expense en US West (Oregon) durante el primer millón de páginas; esa cifra no es una cotización para us-east-1. Confirma el precio regional en [AWS Textract Pricing](https://aws.amazon.com/textract/pricing/) o [AWS Pricing Calculator](https://calculator.aws/). El nivel gratuito anunciado para Analyze Expense está limitado a clientes nuevos y tres meses; no se confirmó que esta cuenta califique.
+La consulta regional de AWS Price List API para Textract AnalyzeExpense en US East (N. Virginia) confirmó USD 0.01 por página hasta el primer millón y USD 0.008 por página después. La página de precios de AWS describe además una oferta de 100 páginas mensuales para clientes nuevos durante los primeros tres meses; no se verificó que esta cuenta califique. Cost Explorer mostró USD 0.00 y uso 0 para el día de la prueba, con `Estimated=true`; no es una factura final. La llamada de prueba falló antes de devolver un resultado y no hay una página procesada confirmada. [AWS Textract Pricing](https://aws.amazon.com/textract/pricing/).
 
 ## Qué falta para completar el flujo
 
-1. Habilitar el acceso de la cuenta AWS a Textract y confirmar que AnalyzeExpense devuelve un borrador para un ticket sintético.
+1. Resolver la respuesta `SubscriptionRequiredException` de Textract y, cuando el servicio responda, comprobar AnalyzeExpense con un solo ticket sintético. No se repitió la solicitud en esta revisión.
 2. Obtener una sesión Cognito de demostración aislada para probar el recorrido autorizado desde el navegador y, si se requiere, el guardado en una tabla de prueba.
 3. Probar Web Share Target en un dispositivo con Finanzas Claras instalada. En navegadores no compatibles se mantiene la cámara y la selección normal de archivos.
+
+No hay AWS Budgets ni alertas de presupuesto configurados. La prueba no produjo costo Textract observado en Cost Explorer al momento de la consulta; el valor sigue siendo una estimación provisional.

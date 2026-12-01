@@ -19,9 +19,9 @@ npm run synth
 ## Antes de cualquier despliegue
 
 - Este stack conserva los logical IDs y el nombre `Proyectoinfrainicial` para que una futura comparación pueda dirigirse a la pila existente, en lugar de crear deliberadamente otra pila con los mismos nombres físicos.
-- No ejecutar `cdk deploy` todavía. Primero hay que confirmar la cuenta y región de destino, revisar `npm run diff`, comprobar todos los reemplazos y eliminaciones, y acordar el cambio con el equipo.
-- El template fuente incluye los endpoints de tickets aún pendientes de despliegue. Aplicar el stack actualizaría la infraestructura activa y puede cambiar servicios facturables; Textract cobra cada página analizada. Este scaffold no modifica AWS ni publica el frontend.
-- La primera publicación de assets CDK puede requerir bootstrap y subir los ZIP a S3. No se ejecutó bootstrap ni se subieron assets.
+- No ejecutar `cdk deploy` ni `cdk bootstrap` en este proyecto. La infraestructura activa se administra con CloudFormation desde `../template.yaml` y la pila ya contiene los endpoints de tickets.
+- Este scaffold no está desplegado; no lo uses para crear una segunda pila ni para modificar la activa. Textract cobra por página procesada. El scaffold no modifica AWS ni publica el frontend.
+- No se ejecutó bootstrap ni se subieron assets CDK.
 - La publicación del frontend está separada de esta pila; se construye desde `../../frontend` y se publica por el proceso S3/CloudFront existente.
 
 ## Archivos

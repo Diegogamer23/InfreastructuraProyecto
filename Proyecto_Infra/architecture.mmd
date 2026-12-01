@@ -19,14 +19,14 @@ flowchart LR
     Budget --> BudgetTable[(DynamoDB BudgetsTable<br/>userId + budgetKey<br/>PAY_PER_REQUEST)]
     Cards --> CardsTable[(DynamoDB CardsTable<br/>userId + cardId<br/>PAY_PER_REQUEST)]
 
-    subgraph ReceiptFlow[Importación de tickets desplegada; Textract requiere acceso de la cuenta]
+    subgraph ReceiptFlow[Importación de tickets desplegada; Textract no devolvió borrador]
         Browser -->|POST /receipts/upload-url con JWT| API
         Tx -->|Crea URL POST prefirmada| Browser
         Browser -->|Carga directa a S3| ReceiptsBucket[(S3 ReceiptsBucket privado<br/>AES256; borrado a 30 días)]
         Browser -->|POST /receipts/analyze con JWT| API
         Tx -->|Comprueba sub y propiedad| ReceiptsBucket
-        Tx -->|AnalyzeExpense| Textract[Amazon Textract<br/>acceso de cuenta pendiente]
-        Textract -->|Borrador revisable| Browser
+        Tx -->|AnalyzeExpense| Textract[Amazon Textract<br/>SubscriptionRequiredException]
+        Textract -->|Si responde: borrador revisable| Browser
         Browser -->|Tras revisión: POST /transactions| API
         Tx -->|Guarda movimiento + receiptId| TxTable
         Browser -->|GET /receipts/id con JWT| API

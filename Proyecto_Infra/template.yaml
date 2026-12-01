@@ -1,7 +1,18 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: "Finanzas Claras: API serverless autenticada con Cognito, Lambda y DynamoDB"
+Description: "Finanzas Claras: API Cognito/Lambda/DynamoDB y carga privada de tickets para movimientos"
 
 Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+  com.aws.cloudformation.Context:
+    arch: React/CloudFront -> HTTP API/JWT -> Lambda/DynamoDB; el navegador carga tickets directamente a S3 privado y Lambda solicita Textract.
+    must:
+      - La identidad de usuario proviene del claim sub validado por Cognito.
+      - Conservar nombres físicos y recursos persistentes; no reemplazar tablas, Cognito ni GoalsTable externa.
+      - Mantener los tickets privados, cifrados, limitados a receipts/* y con expiración de 30 días.
+    ref:
+      - Proyecto_Infra/README.md
+      - Proyecto_Infra/receipt-import.md
   FinanzasClaras:
     Architecture: >-
       React se sirve desde S3 mediante CloudFront. API Gateway valida JWT de Cognito
@@ -149,6 +160,12 @@ Resources:
     Type: AWS::IAM::ManagedPolicy
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: conserva permisos básicos de logs de la función Cards con alcance de cuenta, región y grupo de logs.
+        must:
+          - Limitar acciones a CreateLogGroup, CreateLogStream y PutLogEvents del grupo de Cards.
+        mutable: change-with-constraints
     Properties:
       ManagedPolicyName: "AWSLambdaBasicExecutionRole-8c51381a-0d3e-408c-8190-e4a51cb447b2"
       Path: /service-role/
@@ -157,13 +174,13 @@ Resources:
         Statement:
           - Effect: Allow
             Action: logs:CreateLogGroup
-            Resource: "arn:aws:logs:us-east-1:014675907640:*"
+            Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:*"
           - Effect: Allow
             Action:
               - logs:CreateLogStream
               - logs:PutLogEvents
             Resource:
-              - "arn:aws:logs:us-east-1:014675907640:log-group:/aws/lambda/Proyectoinfrainicial-CardsFunction:*"
+              - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-CardsFunction:*"
 
   CardsLambdaExecutionRole:
     Type: AWS::IAM::Role

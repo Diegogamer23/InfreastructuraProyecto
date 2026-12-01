@@ -4,16 +4,16 @@ Aplicación web académica para registrar información financiera manual y consu
 
 ## Estado desplegado
 
-Verificado el 12 de noviembre de 2026 en AWS `us-east-1`:
+Verificado el 1 de diciembre de 2026 en AWS `us-east-1`:
 
-- Pila `Proyectoinfrainicial`: `UPDATE_COMPLETE`, 31 recursos.
-- Tres funciones Lambda Python 3.12.
-- Seis rutas de API Gateway, todas protegidas con JWT de Amazon Cognito.
-- Tres tablas DynamoDB usadas por la aplicación, con capacidad `PAY_PER_REQUEST`.
-- El frontend React se publica en S3 y se sirve con CloudFront, por separado de la pila CloudFormation.
-- `Proyecto_Infra/template.yaml`: 440 líneas.
+- Pila `Proyectoinfrainicial`: `UPDATE_COMPLETE`, 38 recursos.
+- Tres funciones Lambda Python 3.12 y nueve rutas API protegidas con JWT de Amazon Cognito.
+- Tres tablas DynamoDB vigentes, con capacidad `PAY_PER_REQUEST`; la función de tickets reutiliza `TransactionsTable`.
+- El bucket de tickets es privado, cifra los objetos y los elimina a los 30 días.
+- El frontend React se publica en S3 y se sirve con CloudFront, por separado de CloudFormation.
+- `Proyecto_Infra/template.yaml` incluye la infraestructura activa de tickets.
 
-El repositorio contiene el estado del backend y la configuración desplegada. AWS conserva una tabla antigua `GoalsTable` separada de la pila por una regla `Retain`; el sitio actual no la usa. Por eso la cuenta muestra cuatro tablas, aunque el flujo vigente usa tres.
+La integración de carga y lectura privada está desplegada. El único análisis sintético de Textract terminó con `SubscriptionRequiredException`, así que no se obtuvo un borrador y el análisis automático no está comprobado como disponible. El estado y límites verificados están en [`Proyecto_Infra/README.md`](Proyecto_Infra/README.md) y [`Proyecto_Infra/receipt-import.md`](Proyecto_Infra/receipt-import.md). AWS conserva una tabla antigua `GoalsTable` fuera de esta pila; la aplicación no la usa.
 
 ## Funcionalidades actuales
 
@@ -22,6 +22,7 @@ El repositorio contiene el estado del backend y la configuración desplegada. AW
 - Consultar el resumen y hasta los últimos 100 movimientos.
 - Crear o actualizar presupuestos mensuales por categoría.
 - Registrar o actualizar datos manuales de tarjetas: nombre, emisor, límite, saldo y fechas de corte y pago.
+- Cargar un ticket JPG, PNG o PDF de una página a S3 privado y revisar un borrador editable cuando Textract lo devuelve.
 
 Las metas, los reportes mensuales y los avisos automáticos se retiraron. Tampoco hay conexión bancaria, pagos ni cargos automáticos.
 
@@ -36,6 +37,9 @@ flowchart LR
   B -->|Solicitud HTTPS con JWT| API[API Gateway HTTP API]
   API -->|Valida el JWT| C
   API -->|GET y POST /transactions| TX[Lambda movimientos]
+  B -->|Carga directa prefirmada| RB[S3 privado de tickets]
+  API -->|Rutas de ticket autenticadas| TX
+  TX -->|AnalyzeExpense| TR[Textract]
   API -->|GET y POST /budgets| BG[Lambda presupuestos]
   API -->|GET y POST /cards| CD[Lambda tarjetas]
   TX --> T[(DynamoDB TransactionsTable)]
@@ -58,6 +62,9 @@ El diagrama detallado está en [`Proyecto_Infra/architecture.mmd`](Proyecto_Infr
 | `POST /budgets` | `BudgetsFunction` | Crear o actualizar un presupuesto |
 | `GET /cards` | `CardsFunction` | Consultar tarjetas propias |
 | `POST /cards` | `CardsFunction` | Crear o actualizar una tarjeta |
+| `POST /receipts/upload-url` | `DemoFunction` | Solicitar carga temporal privada a S3 |
+| `POST /receipts/analyze` | `DemoFunction` | Verificar propiedad y solicitar borrador a Textract |
+| `GET /receipts/{receiptId}` | `DemoFunction` | Solicitar lectura temporal del ticket propio |
 
 - **Sitio:** https://d32bc7tq7qvtgu.cloudfront.net
 - **API:** https://3wsywaa6oh.execute-api.us-east-1.amazonaws.com
@@ -66,13 +73,13 @@ Cada función obtiene el identificador de usuario de los claims del JWT validado
 
 ## Verificaciones recientes
 
-- `npm run lint` y `npm run build` terminan correctamente.
-- Las páginas principales publicadas responden `200`.
-- Las seis rutas API rechazan solicitudes sin token con `401`, como se espera.
-- La pila, las rutas, las funciones, las tablas y CloudFront se comprobaron en AWS.
-- Las funciones de datos se probaron por separado con datos sintéticos y se limpiaron. No se probó en esta revisión una contraseña real de usuario.
+- Las comprobaciones locales de la última revisión: nueve pruebas backend, lint y build frontend, y `cfn-lint` sobre la plantilla empaquetada.
+- La página, el manifiesto, el service worker y los assets del build responden `200` desde CloudFront.
+- Las tres rutas de tickets aparecen con authorizer JWT y rechazan llamadas sin token con `401`.
+- Un PDF sintético se cargó a S3, se leyó con URL temporal propia y otra identidad recibió `404`; el objeto fue eliminado.
+- Textract no devolvió un borrador. No se probó una sesión Cognito autorizada desde navegador ni se guardó un movimiento de prueba en datos reales.
 
-El inventario actualizado está en [`Proyecto_Infra/evidence/15-post-trim-verification.json`](Proyecto_Infra/evidence/15-post-trim-verification.json). Las evidencias anteriores a esta verificación son históricas y describen versiones previas.
+La evidencia actual está en [`Proyecto_Infra/evidence/16-receipts-deployment-2026-12-01.md`](Proyecto_Infra/evidence/16-receipts-deployment-2026-12-01.md). Los JSON anteriores son históricos y describen versiones previas.
 
 ## Desarrollo local
 
@@ -106,6 +113,6 @@ Carga la plantilla empaquetada en CloudFormation, revisa el change set antes de 
 ## Límites que conviene tener presentes
 
 - Es una demostración académica con captura manual, no un servicio bancario.
-- CORS de la API permite cualquier origen (`*`); se debe restringir al dominio del sitio antes de abrir la app al público.
-- Los datos de la cuenta AWS y el tráfico generan costos según el uso. Revísalos en AWS Billing.
+- Web Share Target depende de que el navegador, el sistema y la instalación de la PWA lo admitan; la cámara y el selector de archivos siguen disponibles.
+- No hay AWS Budgets ni alertas de presupuesto configurados. Los servicios generan costos según el uso; revisar Billing periódicamente.
 - `GoalsTable` se conserva fuera de CloudFormation. No la borres sin confirmar que sus datos ya no se necesitan.
