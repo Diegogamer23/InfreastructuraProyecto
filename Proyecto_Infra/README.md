@@ -7,7 +7,7 @@ La pila y el sitio se comprobaron directamente después de la publicación. La i
 | Parte | Estado comprobado |
 |---|---|
 | Cuenta y región | AWS 014675907640, us-east-1 |
-| CloudFormation Proyectoinfrainicial | UPDATE_COMPLETE, 38 recursos; última actualización 2026-12-01 18:59:20 UTC |
+| CloudFormation Proyectoinfrainicial | UPDATE_COMPLETE, 38 recursos; última actualización 2026-12-01 19:31:07 UTC |
 | API Gateway HTTP API | 9 rutas; las 3 rutas de tickets usan el JWT authorizer de Cognito |
 | Lambda | 3 funciones Python 3.12; DemoFunction tiene timeout de 30 s |
 | Tablas bajo demanda | TransactionsTable, CardsTable y BudgetsTable; no se reemplazaron |
@@ -17,7 +17,7 @@ La pila y el sitio se comprobaron directamente después de la publicación. La i
 | Bucket del sitio | finanzas-claras-web--20261109-4826, publicado fuera de CloudFormation |
 | GoalsTable | Sigue separada de la pila; no se consultó ni modificó |
 
-La extensión agrega siete recursos al inventario que tenía 31: bucket y política privada, integración, permiso y tres rutas. El change set inicial y el de actualización de handlers no propusieron borrar o reemplazar tablas, Cognito u otros recursos con datos.
+La extensión agrega siete recursos al inventario que tenía 31: bucket y política privada, integración, permiso y tres rutas. Los change sets no propusieron borrar o reemplazar tablas, Cognito u otros recursos con datos. La última actualización solo cambió el código de DemoFunction y sus integraciones; se revisó sin reemplazos.
 
 La evidencia resumida está en [evidence/16-receipts-deployment-2026-12-01.md](evidence/16-receipts-deployment-2026-12-01.md).
 
@@ -36,7 +36,7 @@ El diagrama editable está en [architecture.mmd](architecture.mmd). Incluye la c
 | Lambda BudgetsFunction | Consulta y guarda presupuestos. |
 | Lambda CardsFunction | Consulta y guarda tarjetas manuales; no persiste PAN/CVV. |
 | DynamoDB | Tres tablas existentes, PAY_PER_REQUEST; el usuario se guarda bajo el claim sub. |
-| Amazon Textract | AnalyzeExpense está configurado, pero la única llamada de prueba recibió SubscriptionRequiredException; no se obtuvo borrador. |
+| Amazon Textract | AnalyzeExpense está configurado, pero la única llamada de prueba recibió SubscriptionRequiredException; no se obtuvo borrador. DemoFunction también traduce OptInRequired a un error 503 recuperable. |
 | CloudWatch Logs | Retención configurada en siete días. |
 | CloudFormation | Administra la API, Cognito, Lambdas, tablas, roles, bucket y rutas. |
 
@@ -50,7 +50,7 @@ Comprobaciones HTTPS posteriores a la invalidación:
 - /manifest.webmanifest: HTTP 200, application/manifest+json; el JSON anuncia /share-ticket con método POST.
 - /share-target-worker.js: HTTP 200, application/javascript; el contenido incluye el manejador de archivos compartidos.
 - Los assets hash del build JS y CSS: HTTP 200 con sus tipos MIME.
-- Las tres rutas de tickets respondieron HTTP 401 sin JWT. API Gateway declara AuthorizationType=JWT para cada una.
+- Las tres rutas de tickets respondieron HTTP 401 sin JWT, también después de la actualización final de Lambda. API Gateway declara AuthorizationType=JWT para cada una.
 
 ## Rutas API activas
 
@@ -82,11 +82,11 @@ API base: https://3wsywaa6oh.execute-api.us-east-1.amazonaws.com
 
 ## Verificaciones locales
 
-- 9 pruebas de backend: pasaron.
+- 9 pruebas de backend: pasaron, incluida la traducción de SubscriptionRequiredException y OptInRequired a HTTP 503.
 - npm run lint: pasó.
 - npm run build con los tres valores públicos de frontend/.env.example: pasó.
 - cfn-lint --non-zero-exit-code error sobre la plantilla empaquetada final: pasó.
-- Los ZIP sitúan handler.py y receipt_service.py en la raíz esperada por Lambda. Los CodeSha256 de las tres Lambdas coinciden con los ZIP finales.
+- Los ZIP sitúan handler.py y receipt_service.py en la raíz esperada por Lambda. CodeSha256 de DemoFunction es Wxha6sts1nv9XTINp2At3m8DpKqtNbH0bZ+k4SSG15I= y coincide con el ZIP corregido; los hashes de Cards y Budgets siguen coincidiendo con sus ZIP desplegados.
 - npm audit y npm audit --omit=dev: sin vulnerabilidades después de actualizar dependencias de desarrollo dentro de sus rangos.
 
 ## Alcance histórico

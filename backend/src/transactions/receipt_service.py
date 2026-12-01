@@ -172,7 +172,7 @@ def analyze_receipt(user_id, receipt_id):
         raise ReceiptServiceError(503, "Hay muchas lecturas en este momento. Intenta más tarde.")
     except ClientError as error:
         error_code = error.response.get("Error", {}).get("Code", "")
-        if error_code == "SubscriptionRequiredException":
+        if error_code in ("SubscriptionRequiredException", "OptInRequired"):
             raise ReceiptServiceError(503, "La lectura de tickets no está habilitada para esta cuenta de AWS.")
         raise
 

@@ -2,7 +2,7 @@
 
 ## Estado desplegado al 1 de diciembre de 2026
 
-La plantilla, las tres rutas protegidas y el frontend están desplegados. El bucket de tickets privado está operativo. Una prueba sintética confirmó la carga directa a S3, una URL de lectura temporal para el propietario y el rechazo de otra identidad. La única llamada a Textract devolvió SubscriptionRequiredException; por ello, la cuenta AWS no devolvió un borrador y no se puede afirmar que el flujo completo esté disponible.
+La plantilla, las tres rutas protegidas y el frontend están desplegados. El bucket de tickets privado está operativo. Una prueba sintética confirmó la carga directa a S3, una URL de lectura temporal para el propietario y el rechazo de otra identidad. La única llamada a Textract devolvió SubscriptionRequiredException; por ello, la cuenta AWS no devolvió un borrador y no se puede afirmar que el flujo completo esté disponible. DemoFunction mapea `SubscriptionRequiredException` y `OptInRequired` a HTTP 503 para mostrar un error recuperable.
 
 La evidencia de CloudFormation, CloudFront y las comprobaciones está en [evidence/16-receipts-deployment-2026-12-01.md](evidence/16-receipts-deployment-2026-12-01.md).
 
@@ -40,12 +40,13 @@ Los archivos compartidos se mantienen temporalmente en el navegador hasta abrir 
 
 ## Verificación de esta versión
 
-- 9 pruebas unitarias de backend pasaron, incluidas propiedad del objeto, URL temporal, asociación de receiptId e impuestos.
+- 9 pruebas unitarias de backend pasaron, incluidas propiedad del objeto, URL temporal, asociación de receiptId e impuestos y ambos errores de habilitación de Textract.
 - Lint y build del frontend pasaron con los valores públicos de frontend/.env.example.
 - cfn-lint --non-zero-exit-code error pasó sobre la plantilla empaquetada final.
 - Las rutas nuevas aparecen protegidas con JWT; llamadas sin JWT a las tres rutas devolvieron 401.
 - Con un PDF sintético de una página se comprobó carga S3 (HTTP 204), cifrado AES256, lectura del propietario (HTTP 200) y respuesta 404 para otra identidad. El objeto se eliminó tras la prueba.
 - La única solicitud a Textract terminó con SubscriptionRequiredException y no devolvió borrador. No se repitió el análisis. La escritura de un movimiento real no se probó.
+- Después de la actualización final de Lambda, las tres rutas volvieron a responder HTTP 401 sin JWT.
 
 ## Coste y situación de Textract
 

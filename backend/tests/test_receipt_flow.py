@@ -98,19 +98,21 @@ class ReceiptServiceTests(unittest.TestCase):
 
         self.assertEqual(error.exception.status_code, 404)
 
-    def test_textract_subscription_error_is_reported_as_service_unavailable(self):
+    def test_textract_subscription_errors_are_reported_as_service_unavailable(self):
         receipt_id = str(uuid4())
-        denied = ClientError(
-            {"Error": {"Code": "SubscriptionRequiredException", "Message": "Not enabled"}},
-            "AnalyzeExpense",
-        )
-        with patch.object(receipt_service, "head_receipt", return_value=("receipts/user-42/id", {"ContentLength": 900})), patch.object(
-            receipt_service.textract, "analyze_expense", side_effect=denied
-        ):
-            with self.assertRaises(receipt_service.ReceiptServiceError) as error:
-                receipt_service.analyze_receipt("user-42", receipt_id)
+        for code in ("SubscriptionRequiredException", "OptInRequired"):
+            with self.subTest(error_code=code):
+                denied = ClientError(
+                    {"Error": {"Code": code, "Message": "Not enabled"}},
+                    "AnalyzeExpense",
+                )
+                with patch.object(receipt_service, "head_receipt", return_value=("receipts/user-42/id", {"ContentLength": 900})), patch.object(
+                    receipt_service.textract, "analyze_expense", side_effect=denied
+                ):
+                    with self.assertRaises(receipt_service.ReceiptServiceError) as error:
+                        receipt_service.analyze_receipt("user-42", receipt_id)
 
-        self.assertEqual(error.exception.status_code, 503)
+                self.assertEqual(error.exception.status_code, 503)
 
     def test_rejects_unsupported_upload_type(self):
         with self.assertRaises(receipt_service.ReceiptServiceError) as error:
