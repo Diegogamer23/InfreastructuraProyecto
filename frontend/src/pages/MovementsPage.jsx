@@ -39,7 +39,7 @@ function amountOf(transaction) {
 
 export default function MovementsPage() {
   const { transactions, loading, error, refresh } = useTransactions()
-  const [form, setForm] = useState({ type: 'expense', status: 'actual', amount: '', category: 'Comida', description: '', date: today, paymentMethod: 'debit' })
+  const [form, setForm] = useState({ type: 'expense', status: 'actual', amount: '', tax: '', category: 'Comida', description: '', date: today, paymentMethod: 'debit' })
   const [formError, setFormError] = useState('')
   const [notice, setNotice] = useState('')
   const [saving, setSaving] = useState(false)
@@ -57,6 +57,7 @@ export default function MovementsPage() {
     setForm((current) => ({ ...current, [field]: value }))
     if (field === 'type' && value === 'income' && receiptId) {
       setReceiptId('')
+      setForm((current) => ({ ...current, tax: '' }))
       setReceiptMessage('El ticket no se asociará al ingreso.')
     }
   }
@@ -65,6 +66,7 @@ export default function MovementsPage() {
     setReceiptError('')
     setReceiptMessage('')
     setReceiptId('')
+    setForm((current) => ({ ...current, tax: '' }))
     const receiptFile = normalizeReceiptFile(file)
     if (!receiptFile) {
       setReceiptError('Elige una foto JPG o PNG, o un PDF de una página.')
@@ -96,6 +98,7 @@ export default function MovementsPage() {
         type: 'expense',
         status: 'actual',
         amount: foreignCurrency || lowConfidence ? '' : (draft.amount || ''),
+        tax: foreignCurrency ? '' : (draft.tax || ''),
         category: 'otros',
         description: draft.merchant || receiptFile.name,
         date: draft.date || current.date,
@@ -162,16 +165,22 @@ export default function MovementsPage() {
       setFormError('Escribe un monto mayor que cero.')
       return
     }
+    const tax = form.tax.trim() ? Number(form.tax) : null
+    if (tax !== null && (!Number.isFinite(tax) || tax < 0)) {
+      setFormError('Escribe un impuesto válido de cero o más.')
+      return
+    }
     setSaving(true)
     try {
       await createTransaction({
         ...form,
         amount: amount.toFixed(2),
+        ...(tax !== null ? { tax: tax.toFixed(2) } : {}),
         ...(receiptId ? { receiptId } : {}),
       })
       await refresh()
       setNotice(receiptId ? 'Gasto guardado con su ticket.' : 'Movimiento guardado y consultado desde tu cuenta.')
-      setForm((current) => ({ ...current, amount: '', description: '', date: today }))
+      setForm((current) => ({ ...current, amount: '', tax: '', description: '', date: today }))
       setReceiptId('')
       setReceiptMessage('')
     } catch (requestError) {
@@ -237,6 +246,7 @@ export default function MovementsPage() {
             <button className={form.type === 'income' ? 'selected income-choice' : ''} type="button" onClick={() => update('type', 'income')} disabled={receiptBusy}>＋ Ingreso</button>
             </div>
             <label className="field"><span>Monto (MXN)</span><div className="input-prefix"><span>$</span><input inputMode="decimal" min="0.01" step="0.01" type="number" value={form.amount} onChange={(event) => update('amount', event.target.value)} placeholder="0.00" required /></div></label>
+            <label className="field"><span>Impuestos (MXN, opcional)</span><div className="input-prefix"><span>$</span><input inputMode="decimal" min="0" step="0.01" type="number" value={form.tax} onChange={(event) => update('tax', event.target.value)} placeholder="Sugerencia del ticket" /></div></label>
             <div className="form-two-columns">
               <label className="field"><span>Categoría</span><select value={form.category} onChange={(event) => update('category', event.target.value)}>{categories.map((category) => <option key={category} value={category.toLowerCase()}>{category}</option>)}</select></label>
               <label className="field"><span>Fecha</span><input type="date" value={form.date} onChange={(event) => update('date', event.target.value)} required /></label>

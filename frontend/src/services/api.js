@@ -9,7 +9,12 @@ export async function apiRequest(path, options = {}) {
     throw new Error('Falta VITE_API_BASE_URL en frontend/.env.local.')
   }
 
-  const session = await fetchAuthSession()
+  let session
+  try {
+    session = await fetchAuthSession()
+  } catch {
+    throw new Error('No se pudo comprobar la sesión. Inicia sesión nuevamente.')
+  }
   const token = session.tokens?.idToken?.toString()
   if (!token) throw new Error('La sesión venció. Inicia sesión nuevamente.')
 
@@ -32,6 +37,8 @@ export async function apiRequest(path, options = {}) {
     if (response.status === 404 && path.startsWith('/receipts') && payload.message === 'Not Found') {
       throw new Error('El servicio de tickets aún no está desplegado en AWS.')
     }
+    if (response.status === 401) throw new Error('La sesión venció. Inicia sesión nuevamente.')
+    if (response.status === 403) throw new Error('No tienes permiso para realizar esta operación.')
     throw new Error(payload.message || `La API respondió ${response.status}.`)
   }
   return payload
@@ -67,7 +74,11 @@ export async function uploadReceiptFile(file, upload) {
   } catch {
     throw new Error('No se pudo conectar con S3. Revisa que el bucket y su configuración CORS estén desplegados.')
   }
-  if (!response.ok) throw new Error('No se pudo subir el ticket a S3.')
+  if (!response.ok) {
+    if (response.status === 403) throw new Error('La autorización temporal de carga venció. Vuelve a elegir el ticket.')
+    if (response.status === 400 || response.status === 413) throw new Error('S3 rechazó el archivo. Comprueba el formato y el límite de 10 MB.')
+    throw new Error('No se pudo subir el ticket a S3.')
+  }
 }
 
 export function analyzeReceipt(receiptId) {

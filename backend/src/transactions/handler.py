@@ -66,6 +66,16 @@ def create_transaction(payload, user_id):
     if not amount.is_finite() or amount <= 0:
         return response(400, {"message": "amount debe ser mayor que cero."})
 
+    tax_value = payload.get("tax")
+    tax = None
+    if tax_value is not None and str(tax_value).strip() != "":
+        try:
+            tax = Decimal(str(tax_value))
+        except (InvalidOperation, TypeError, ValueError):
+            return response(400, {"message": "tax debe ser un numero valido."})
+        if not tax.is_finite() or tax < 0:
+            return response(400, {"message": "tax no puede ser negativo."})
+
     category = str(payload.get("category", "")).strip()
     if not category:
         return response(400, {"message": "category es obligatorio."})
@@ -112,6 +122,8 @@ def create_transaction(payload, user_id):
         "paymentMethod": payment_method,
         "createdAt": created_at,
     }
+    if tax is not None:
+        item["tax"] = tax
 
     card_id = str(payload.get("cardId", "")).strip()
     if card_id:

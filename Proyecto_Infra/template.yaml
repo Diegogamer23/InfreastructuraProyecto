@@ -1,6 +1,24 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: "Finanzas Claras: API serverless autenticada con Cognito, Lambda y DynamoDB"
 
+Metadata:
+  FinanzasClaras:
+    Architecture: >-
+      React se sirve desde S3 mediante CloudFront. API Gateway valida JWT de Cognito
+      antes de invocar Lambda; las funciones guardan movimientos, tarjetas y
+      presupuestos en sus tablas DynamoDB. La importación carga tickets directamente
+      a S3 privado y usa Textract AnalyzeExpense para proponer un borrador revisable.
+    ReceiptFlow: >-
+      Los bytes del ticket viajan del navegador a S3 mediante una carga prefirmada;
+      API Gateway solo recibe metadatos e identificadores. El ticket se asocia al
+      movimiento existente y S3 lo elimina después de 30 días.
+    SecurityConstraints:
+      - La identidad se toma del claim sub del JWT validado por Cognito.
+      - El bucket de tickets bloquea acceso público, cifra en reposo y exige HTTPS.
+      - Los permisos Lambda se limitan a receipts/* y textract:AnalyzeExpense.
+      - Las URL prefirmadas duran cinco minutos y el navegador no contiene credenciales AWS.
+      - Web Share Target requiere instalar la aplicación web y que navegador y sistema lo admitan.
+
 Parameters:
   WebAppOrigin:
     Type: String
@@ -44,6 +62,24 @@ Resources:
             Status: Enabled
             Prefix: "receipts/"
             ExpirationInDays: 30
+
+  ReceiptsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ReceiptsBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt ReceiptsBucket.Arn
+              - !Sub "${ReceiptsBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: false
 
   TransactionsTable:
     Type: AWS::DynamoDB::Table
@@ -104,6 +140,7 @@ Resources:
   CardsFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-CardsFunction"
       RetentionInDays: 7

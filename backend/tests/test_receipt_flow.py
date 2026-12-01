@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import unittest
+from botocore.exceptions import ClientError
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
@@ -61,15 +62,55 @@ class ReceiptServiceTests(unittest.TestCase):
                 "LineItemGroups": [],
             }]
         }
-        with patch.object(receipt_service, "head_receipt", return_value=("receipts/u/id", {"ContentLength": 900})), patch.object(
+        with patch.object(receipt_service, "head_receipt", return_value=("receipts/user-42/id", {"ContentLength": 900})) as head_receipt, patch.object(
             receipt_service.textract, "analyze_expense", return_value=response
-        ):
+        ) as analyze_expense:
             result = receipt_service.analyze_receipt("user-42", receipt_id)
 
         self.assertEqual(result["draft"]["amount"], "249.50")
         self.assertEqual(result["draft"]["merchant"], "Tienda de prueba")
         self.assertEqual(result["draft"]["date"], "2026-11-20")
         self.assertEqual(result["draft"]["currency"], "MXN")
+        head_receipt.assert_called_once_with("user-42", receipt_id)
+        analyze_expense.assert_called_once()
+
+    def test_read_url_checks_receipt_under_authenticated_user_prefix(self):
+        receipt_id = str(uuid4())
+        with patch.object(receipt_service, "head_receipt", return_value=("receipts/user-42/id", {})) as head, patch.object(
+            receipt_service.s3, "generate_presigned_url", return_value="https://s3.example/read"
+        ) as sign_url:
+            result = receipt_service.get_receipt_url("user-42", receipt_id)
+
+        self.assertEqual(result["url"], "https://s3.example/read")
+        self.assertEqual(result["expiresInSeconds"], 300)
+        head.assert_called_once_with("user-42", receipt_id)
+        self.assertEqual(sign_url.call_args.args[0], "get_object")
+
+    def test_receipt_outside_user_prefix_returns_not_found(self):
+        receipt_id = str(uuid4())
+        denied = ClientError(
+            {"Error": {"Code": "AccessDenied", "Message": "Access denied"}, "ResponseMetadata": {"HTTPStatusCode": 403}},
+            "HeadObject",
+        )
+        with patch.object(receipt_service.s3, "head_object", side_effect=denied):
+            with self.assertRaises(receipt_service.ReceiptServiceError) as error:
+                receipt_service.get_receipt_url("another-user", receipt_id)
+
+        self.assertEqual(error.exception.status_code, 404)
+
+    def test_textract_subscription_error_is_reported_as_service_unavailable(self):
+        receipt_id = str(uuid4())
+        denied = ClientError(
+            {"Error": {"Code": "SubscriptionRequiredException", "Message": "Not enabled"}},
+            "AnalyzeExpense",
+        )
+        with patch.object(receipt_service, "head_receipt", return_value=("receipts/user-42/id", {"ContentLength": 900})), patch.object(
+            receipt_service.textract, "analyze_expense", side_effect=denied
+        ):
+            with self.assertRaises(receipt_service.ReceiptServiceError) as error:
+                receipt_service.analyze_receipt("user-42", receipt_id)
+
+        self.assertEqual(error.exception.status_code, 503)
 
     def test_rejects_unsupported_upload_type(self):
         with self.assertRaises(receipt_service.ReceiptServiceError) as error:
@@ -97,13 +138,14 @@ class ReceiptApiFlowTests(unittest.TestCase):
             saved = handler_module.handler(api_event(
                 "POST /transactions",
                 "POST",
-                {"amount": "249.50", "category": "otros", "description": "Tienda de prueba", "date": "2026-11-20", "receiptId": receipt_id},
+                {"amount": "249.50", "tax": "23.76", "category": "otros", "description": "Tienda de prueba", "date": "2026-11-20", "receiptId": receipt_id},
             ), None)
 
         self.assertEqual(upload["statusCode"], 200)
         self.assertEqual(json.loads(analyzed["body"])["draft"]["amount"], "249.50")
         self.assertEqual(saved["statusCode"], 201)
         self.assertEqual(self.table.put_item.call_args.kwargs["Item"]["receiptId"], receipt_id)
+        self.assertEqual(str(self.table.put_item.call_args.kwargs["Item"]["tax"]), "23.76")
         check_owner.assert_called_once_with("user-test-1", receipt_id)
 
     def test_receipt_routes_require_a_validated_cognito_user(self):

@@ -79,7 +79,7 @@ def head_receipt(user_id, receipt_id):
     except ClientError as error:
         error_code = error.response.get("Error", {}).get("Code", "")
         status = error.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
-        if error_code in ("404", "NoSuchKey", "NotFound") or status == 404:
+        if error_code in ("403", "404", "AccessDenied", "NoSuchKey", "NotFound") or status in (403, 404):
             raise ReceiptServiceError(404, "No encontré ese ticket. Súbelo otra vez.")
         raise
 
@@ -170,6 +170,11 @@ def analyze_receipt(user_id, receipt_id):
         raise ReceiptServiceError(400, "El archivo supera el límite de lectura de 10 MB.")
     except textract.exceptions.ThrottlingException:
         raise ReceiptServiceError(503, "Hay muchas lecturas en este momento. Intenta más tarde.")
+    except ClientError as error:
+        error_code = error.response.get("Error", {}).get("Code", "")
+        if error_code == "SubscriptionRequiredException":
+            raise ReceiptServiceError(503, "La lectura de tickets no está habilitada para esta cuenta de AWS.")
+        raise
 
     documents = result.get("ExpenseDocuments", [])
     document = documents[0] if documents else {}
