@@ -36,7 +36,7 @@ El diagrama editable está en [architecture.mmd](architecture.mmd). Incluye la c
 | Lambda BudgetsFunction | Consulta y guarda presupuestos. |
 | Lambda CardsFunction | Consulta y guarda tarjetas manuales; no persiste PAN/CVV. |
 | DynamoDB | Tres tablas existentes, PAY_PER_REQUEST; el usuario se guarda bajo el claim sub. |
-| Amazon Textract | `AnalyzeExpense` está configurado. IAM simula `allowed` y el catálogo regional confirma `isAvailableIn` en `us-east-1`; la única llamada recibió `SubscriptionRequiredException`, error no listado en la referencia de AnalyzeExpense. No se obtuvo borrador ni se repitió la llamada. DemoFunction traduce `OptInRequired` y `SubscriptionRequiredException` a HTTP 503. |
+| Amazon Textract | `AnalyzeExpense` está configurado. IAM simula `allowed` y el catálogo regional confirma `isAvailableIn` en `us-east-1`; la única llamada recibió `SubscriptionRequiredException`, error no listado en la referencia de AnalyzeExpense. La métrica agregada de Textract registró una muestra y un `UserErrorCount` en el mismo minuto; no identifica la causa exacta. No se obtuvo borrador ni se repitió la llamada. DemoFunction traduce `OptInRequired` y `SubscriptionRequiredException` a HTTP 503. |
 | CloudWatch Logs | Retención configurada en siete días. |
 | CloudFormation | Administra la API, Cognito, Lambdas, tablas, roles, bucket y rutas. |
 
@@ -76,7 +76,7 @@ API base: https://3wsywaa6oh.execute-api.us-east-1.amazonaws.com
 - La API permite CORS solo desde https://d32bc7tq7qvtgu.cloudfront.net. El rol de DemoFunction accede a objetos bajo receipts/* y a textract:AnalyzeExpense.
 - La Lambda obtiene userId del claim sub de Cognito. Los bytes van del navegador a S3 con POST prefirmado; no pasan por API Gateway.
 - Un PDF sintético de 872 bytes se cargó mediante POST prefirmado (HTTP 204). Se comprobó cifrado AES256, lectura del propietario (HTTP 200) y rechazo de otra identidad (HTTP 404). El objeto sintético se eliminó después.
-- La llamada única de prueba a Textract devolvió SubscriptionRequiredException; no produjo borrador. No se repitió. Cost Explorer reportó USD 0.00 estimados y uso 0 para Textract el 1 de diciembre; la cifra del mismo día es provisional, no una factura final.
+- La llamada única de prueba a Textract devolvió SubscriptionRequiredException; el log de Lambda y las métricas de AnalyzeExpense sitúan un error 4xx en el mismo minuto, sin identificar la causa exacta. No produjo borrador y no se repitió. Cost Explorer reportó USD 0.00 estimados y uso 0 para Textract el 1 de diciembre; la cifra del mismo día es provisional, no una factura final.
 - No se confirmó una sesión Cognito de demostración aislada. Por eso no se probó una llamada autorizada desde el navegador ni se guardó un movimiento en AWS. La asociación de receiptId e impuestos se cubre con pruebas unitarias.
 - Web Share Target está configurado y sus archivos se sirven, pero solo aparece cuando la app web está instalada y el navegador/sistema admite Web Share Target. No se probó desde un teléfono.
 - No hay AWS Budgets ni alertas de presupuesto configurados.
