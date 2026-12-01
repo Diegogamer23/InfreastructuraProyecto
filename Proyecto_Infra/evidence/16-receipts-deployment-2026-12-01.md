@@ -37,7 +37,7 @@ Prefijo: s3://cf-templates-1gdqe4ayik5za-us-east-1/finanzas-claras/receipt-featu
 - Lectura temporal del propietario: URL de 300 segundos y descarga HTTPS 200. Otra identidad sintética recibió 404 después de desplegar el manejo de aislamiento.
 - El objeto sintético se eliminó tras comprobar carga y lectura.
 - Una única llamada de Lambda al flujo de análisis llegó a Textract AnalyzeExpense y recibió SubscriptionRequiredException. No se obtuvo borrador y no se repitió el análisis.
-- La llamada a Textract no confirma un coste facturado. No se consultó Billing y no hay una página procesada confirmada. La referencia pública de AWS muestra USD 0.01 por página en un ejemplo de Oregon, no una cotización para us-east-1.
+- A las 19:20 UTC, Cost Explorer para Amazon Textract en el periodo 2026-12-01 a 2026-12-02 (fin exclusivo) devolvió USD 0.00 y UsageQuantity 0, con Estimated=true. Es una estimación del mismo día, no una factura final. No hay una página procesada confirmada.
 
 La prueba de acceso sin token y la prueba sintética con claim de usuario no equivalen a una sesión Cognito firmada. No se probó un flujo de navegador autenticado ni se escribió un movimiento de prueba en la cuenta financiera.
 

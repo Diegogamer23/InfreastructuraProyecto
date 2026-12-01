@@ -49,7 +49,7 @@ Los archivos compartidos se mantienen temporalmente en el navegador hasta abrir 
 
 ## Coste y situación de Textract
 
-La única solicitud de prueba a AnalyzeExpense ocurrió el 1 de diciembre de 2026 y devolvió SubscriptionRequiredException antes de producir un borrador. No hay una página procesada confirmada ni se consultaron datos de Billing, así que no afirmo un importe facturado para esa solicitud.
+La única solicitud de prueba a AnalyzeExpense ocurrió el 1 de diciembre de 2026 y devolvió SubscriptionRequiredException antes de producir un borrador. Cost Explorer se consultó ese día para Amazon Textract y devolvió USD 0.00 y UsageQuantity 0, con `Estimated=true` para el periodo 2026-12-01 (fin exclusivo 2026-12-02). Es una estimación provisional, no la factura final; no hay una página procesada confirmada.
 
 La página pública de AWS muestra un ejemplo de USD 0.01 por página para Analyze Expense en US West (Oregon) durante el primer millón de páginas; esa cifra no es una cotización para us-east-1. Confirma el precio regional en [AWS Textract Pricing](https://aws.amazon.com/textract/pricing/) o [AWS Pricing Calculator](https://calculator.aws/). El nivel gratuito anunciado para Analyze Expense está limitado a clientes nuevos y tres meses; no se confirmó que esta cuenta califique.
 
