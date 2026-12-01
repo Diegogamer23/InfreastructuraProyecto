@@ -1,6 +1,6 @@
 # Evidencia de publicación — 1 de diciembre de 2026
 
-Verificación inicial a las 19:07:34 UTC; estado publicado revalidado a las 21:04 UTC, diagnóstico IAM/región/costo a las 21:48 UTC, logs/métricas de Textract a las 22:12 UTC y pruebas locales repetidas hasta las 22:08 UTC (17:12, America/Cancun). No se incluyen tokens, identificadores de usuario, contenido del ticket ni contraseñas.
+Verificación inicial a las 19:07:34 UTC; estado publicado revalidado a las 21:04 UTC, diagnóstico IAM/región/costo a las 21:48 UTC, logs/métricas de Textract a las 22:12 UTC y frontend revalidado desde un clon fresco de `main` a las 22:35 UTC (17:35, America/Cancun). No se incluyen tokens, identificadores de usuario, contenido del ticket, Request ID ni contraseñas.
 
 ## CloudFormation y recursos
 
@@ -29,9 +29,10 @@ La plantilla empaquetada se cargó con cifrado AES256; AWS confirmó su existenc
 ## Frontend y CloudFront
 
 - Bucket del sitio: finanzas-claras-web--20261109-4826.
-- Distribución: EH4B047E53TRH; invalidación I541Q9J7PW4Z5ETK3Z20EE2TVK: Completed.
-- /: 200; /manifest.webmanifest: 200, application/manifest+json, share_target.action=/share-ticket; /share-target-worker.js: 200, application/javascript.
-- Assets hash de JS y CSS: 200 con MIME de JavaScript y CSS. HTML, manifiesto y assets coinciden byte a byte con el build local actual; no se volvió a subir ni invalidar contenido sin cambios.
+- Distribución: EH4B047E53TRH; invalidación más reciente I9NS759J41SK012JS8F4HINLHP (`/*`): Completed.
+- Se publicaron `assets/index-BjW_q1bi.js` (441,142 bytes; `application/javascript`) y `index.html` (700 bytes; `text/html; charset=utf-8`) con SSE AES256. Los objetos existentes no se borraron.
+- A las 22:35 UTC, los 10 archivos de `frontend/dist/` del clon fresco de `main` respondieron HTTPS 200, con MIME correcto y SHA-256 idéntico byte a byte al build local. El HTML apunta al JS nuevo; el manifiesto incluye `share_target.action=/share-ticket`; `share-target-worker.js` y el CSS también coinciden.
+- El bundle desplegado conserva `receiptId` si la carga terminó y el análisis falla, para permitir captura manual y asociación del ticket al guardar. Esto se verificó en el bundle servido; el flujo no se probó en un navegador con JWT Cognito.
 
 ## Prueba sintética limitada
 
@@ -58,6 +59,7 @@ La prueba de acceso sin token y la prueba sintética con claim de usuario no equ
 - Frontend: `npm run lint` y `npm run build` con las tres variables públicas de `.env.example` pasaron.
 - CloudFormation: `cfn-lint --non-zero-exit-code error Proyecto_Infra/template.packaged.yaml` pasó. Sobre la fuente se reportaron solo tres advertencias `W3002` de CodeUri local, con código de salida 0.
 - Reejecución final en el árbol actual el 1 de diciembre: `npm run lint`, `npm run build` con las tres variables públicas, `python -m unittest discover -s backend/tests -v` (9/9) y cfn-lint sobre `template.packaged.yaml` pasaron. Las dependencias de verificación se instalaron en `backend/.venv`, ignorado por Git.
+- Desde el clon fresco de `origin/main` se repitieron `npm ci`, `npm run lint`, `npm run build` con las tres variables públicas, 9/9 pruebas de backend, `compileall` y cfn-lint del template empaquetado recuperado del prefijo S3 ya usado por CloudFormation; todo pasó. cfn-lint sobre `template.yaml` también salió 0, con tres avisos `W3002` por CodeUri local.
 - El build usó las tres variables públicas de frontend/.env.example; no se versionaron archivos .env.
 - Al preparar esta evidencia, `main` local llevaba tres commits de la función por delante de `origin/main`; GitHub no otorgaba permiso Write a la cuenta conectada. Los recursos AWS ya estaban desplegados desde artefactos empaquetados; el push Git seguía pendiente.
 - Tras obtener Write, se subieron los cuatro commits pendientes sin force y se confirmó el 1 de diciembre a las 21:49 UTC que `main` y `origin/main` coincidían en `12d8b6e70bdf5699d80833f81e26cedc46f5b420`. La actualización de diagnóstico posterior también llegó a `origin/main` como `8b3f13ff4c448e5717750abd9f94bf0655a305a6`; antes de esta revalidación, no había commits pendientes.

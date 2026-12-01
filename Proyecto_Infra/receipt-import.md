@@ -4,6 +4,8 @@
 
 La plantilla, las tres rutas protegidas y el frontend están desplegados. El bucket de tickets privado está operativo. Una prueba sintética confirmó la carga directa a S3, una URL de lectura temporal para el propietario y el rechazo de otra identidad. La única llamada a Textract devolvió SubscriptionRequiredException; por ello, la cuenta AWS no devolvió un borrador y no se puede afirmar que el flujo completo esté disponible. DemoFunction mapea `SubscriptionRequiredException` y `OptInRequired` a HTTP 503 para mostrar un error recuperable.
 
+Cuando S3 confirma la carga pero el análisis falla, el frontend conserva `receiptId` y permite completar el gasto manualmente para guardarlo asociado al ticket. La versión desplegada incluye este fallback; todavía no se probó con una sesión Cognito real.
+
 La evidencia de CloudFormation, CloudFront y las comprobaciones está en [evidence/16-receipts-deployment-2026-12-01.md](evidence/16-receipts-deployment-2026-12-01.md).
 
 ## Flujo previsto

@@ -78,9 +78,12 @@ export default function MovementsPage() {
     }
 
     setReceiptBusy(true)
+    let upload
+    let uploaded = false
     try {
-      const upload = await createReceiptUpload(receiptFile)
+      upload = await createReceiptUpload(receiptFile)
       await uploadReceiptFile(receiptFile, upload)
+      uploaded = true
       const result = await analyzeReceipt(upload.receiptId)
       const draft = result.draft || {}
       const currencyCode = String(draft.currency || '').toUpperCase()
@@ -109,7 +112,17 @@ export default function MovementsPage() {
           : `Ticket leído. Revisa los datos antes de guardar.${confidenceNote}${currencyNote}${unknownCurrencyNote}${dateNote}`,
       )
     } catch (requestError) {
-      setReceiptError(requestError.message || 'No se pudo leer el ticket. Captura el gasto manualmente.')
+      if (uploaded && upload?.receiptId) {
+        setReceiptId(upload.receiptId)
+        setForm((current) => ({
+          ...current,
+          type: 'expense',
+          description: current.description || receiptFile.name,
+        }))
+        setReceiptError(`${requestError.message || 'No se pudo leer el ticket.'} El archivo ya se guardó en privado; puedes completar el gasto manualmente y quedará asociado al guardarlo.`)
+      } else {
+        setReceiptError(requestError.message || 'No se pudo leer el ticket. Captura el gasto manualmente.')
+      }
     } finally {
       setReceiptBusy(false)
     }
