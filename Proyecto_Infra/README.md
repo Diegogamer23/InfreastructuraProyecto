@@ -36,7 +36,7 @@ El diagrama editable está en [architecture.mmd](architecture.mmd). Incluye la c
 | Lambda BudgetsFunction | Consulta y guarda presupuestos. |
 | Lambda CardsFunction | Consulta y guarda tarjetas manuales; no persiste PAN/CVV. |
 | DynamoDB | Tres tablas existentes, PAY_PER_REQUEST; el usuario se guarda bajo el claim sub. |
-| Amazon Textract | `AnalyzeExpense` está configurado. IAM simula `allowed` y el catálogo regional confirma `isAvailableIn` en `us-east-1`; la única llamada recibió `SubscriptionRequiredException`, error no listado en la referencia de AnalyzeExpense. La métrica agregada de Textract registró una muestra y un `UserErrorCount` en el mismo minuto; no identifica la causa exacta. No se obtuvo borrador ni se repitió la llamada. DemoFunction traduce `OptInRequired` y `SubscriptionRequiredException` a HTTP 503. |
+| Amazon Textract | `AnalyzeExpense` está configurado. IAM simula `allowed` y el catálogo regional confirma `isAvailableIn` en `us-east-1`; la única llamada recibió `SubscriptionRequiredException` con el mensaje `The AWS Access Key Id needs a subscription for the service`. La métrica agregada registró una muestra y un `UserErrorCount` en el mismo minuto. El mensaje apunta a un requisito de suscripción, pero no se verificó por separado el estado de la cuenta. No se obtuvo borrador ni se repitió la llamada. DemoFunction traduce `OptInRequired` y `SubscriptionRequiredException` a HTTP 503. |
 | CloudWatch Logs | Retención configurada en siete días. |
 | CloudFormation | Administra la API, Cognito, Lambdas, tablas, roles, bucket y rutas. |
 
