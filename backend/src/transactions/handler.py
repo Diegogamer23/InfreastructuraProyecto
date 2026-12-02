@@ -160,6 +160,80 @@ def list_transactions(user_id):
     )
 
 
+def confirm_transaction(transaction_id, payload, user_id):
+    transaction_id = str(transaction_id or "").strip()
+    if not transaction_id:
+        return response(400, {"message": "transactionId es obligatorio."})
+
+    existing = table.get_item(
+        Key={"userId": user_id, "transactionId": transaction_id}
+    ).get("Item")
+    if not existing:
+        return response(404, {"message": "El movimiento no existe."})
+
+    if existing.get("status") != "planned":
+        return response(
+            409,
+            {"message": "Solo un movimiento previsto puede confirmarse como realizado."},
+        )
+
+    update_expressions = ["#status = :actual", "confirmedAt = :now"]
+    expression_names = {"#status": "status"}
+    now = (
+        datetime.now(timezone.utc)
+        .isoformat(timespec="milliseconds")
+        .replace("+00:00", "Z")
+    )
+    expression_values = {
+        ":actual": "actual",
+        ":now": now,
+        ":planned": "planned",
+    }
+
+    if "amount" in payload and str(payload.get("amount")).strip() != "":
+        try:
+            amount = Decimal(str(payload["amount"]))
+        except (InvalidOperation, TypeError, ValueError):
+            return response(400, {"message": "amount debe ser un numero valido."})
+        if not amount.is_finite() or amount <= 0:
+            return response(400, {"message": "amount debe ser mayor que cero."})
+        update_expressions.append("amount = :amount")
+        expression_values[":amount"] = amount
+
+    if "date" in payload and str(payload.get("date")).strip() != "":
+        transaction_date = str(payload["date"]).strip()
+        try:
+            date.fromisoformat(transaction_date)
+        except ValueError:
+            return response(400, {"message": "date debe tener formato YYYY-MM-DD."})
+        update_expressions.append("#date = :date")
+        expression_names["#date"] = "date"
+        expression_values[":date"] = transaction_date
+
+    try:
+        result = table.update_item(
+            Key={"userId": user_id, "transactionId": transaction_id},
+            UpdateExpression="SET " + ", ".join(update_expressions),
+            ConditionExpression=(
+                "attribute_exists(transactionId) AND #status = :planned"
+            ),
+            ExpressionAttributeNames=expression_names,
+            ExpressionAttributeValues=expression_values,
+            ReturnValues="ALL_NEW",
+        )
+    except table.meta.client.exceptions.ConditionalCheckFailedException:
+        return response(
+            409,
+            {"message": "El movimiento ya no está en estado previsto."},
+        )
+
+    logger.info("Movimiento confirmado: transactionId=%s", transaction_id)
+    return response(
+        200,
+        {"message": "Movimiento confirmado.", "transaction": result.get("Attributes", {})},
+    )
+
+
 def handler(event, context):
     try:
         if event.get("action") == "save-demo":
@@ -185,6 +259,13 @@ def handler(event, context):
             path_parameters = event.get("pathParameters") or {}
             receipt_id = normalize_receipt_id(str(path_parameters.get("receiptId", "")))
             return response(200, get_receipt_url(user_id, receipt_id))
+        if route_key == "PATCH /transactions/{transactionId}":
+            path_parameters = event.get("pathParameters") or {}
+            return confirm_transaction(
+                str(path_parameters.get("transactionId", "")),
+                parse_body(event),
+                user_id,
+            )
 
         request_context = event.get("requestContext") or {}
         http_context = request_context.get("http") or {}

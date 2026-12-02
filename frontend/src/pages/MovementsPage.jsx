@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  confirmTransaction,
   createReceiptUpload,
   createTransaction,
   getReceiptUrl,
@@ -49,6 +50,7 @@ export default function MovementsPage() {
   const [receiptError, setReceiptError] = useState(initialReceiptError)
   const [receiptMessage, setReceiptMessage] = useState('')
   const [receiptUrls, setReceiptUrls] = useState({})
+  const [confirmingId, setConfirmingId] = useState('')
   const cameraInput = useRef(null)
   const fileInput = useRef(null)
   const sharedReceiptHandled = useRef(false)
@@ -207,6 +209,42 @@ export default function MovementsPage() {
     }
   }
 
+  async function handleConfirm(item) {
+    const current = Number(item.amount)
+    const promptAmount = window.prompt('Monto real al confirmar (deja igual para no cambiarlo):', Number.isFinite(current) ? current.toFixed(2) : '')
+    if (promptAmount === null) return
+    const promptDate = window.prompt('Fecha real (YYYY-MM-DD, deja igual para no cambiarla):', item.date || today)
+    if (promptDate === null) return
+
+    const changes = {}
+    const trimmedAmount = promptAmount.trim()
+    if (trimmedAmount && trimmedAmount !== String(item.amount)) {
+      const parsed = Number(trimmedAmount)
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        setFormError('El monto real debe ser mayor que cero.')
+        return
+      }
+      changes.amount = parsed.toFixed(2)
+    }
+    const trimmedDate = promptDate.trim()
+    if (trimmedDate && trimmedDate !== item.date) {
+      changes.date = trimmedDate
+    }
+
+    setConfirmingId(item.transactionId)
+    setFormError('')
+    setNotice('')
+    try {
+      await confirmTransaction(item.transactionId, changes)
+      await refresh()
+      setNotice('Movimiento confirmado como realizado.')
+    } catch (requestError) {
+      setFormError(requestError.message || 'No se pudo confirmar el movimiento.')
+    } finally {
+      setConfirmingId('')
+    }
+  }
+
   return (
     <div className="page-stack">
       <section className="page-title-row">
@@ -282,7 +320,7 @@ export default function MovementsPage() {
           {error && <div className="alert alert-error" role="alert">{error}</div>}
           {loading ? <p className="empty-state">Cargando movimientos…</p> : ordered.length === 0 ? <div className="empty-state"><div className="empty-mark">↕</div><strong>Aún no hay movimientos</strong><p>Usa el formulario para registrar tu primera entrada o gasto.</p></div> : <div className="table-scroll"><table className="movement-table"><thead><tr><th>Movimiento</th><th>Fecha</th><th>Estado</th><th className="number-cell">Monto</th></tr></thead><tbody>{ordered.map((item) => <tr key={item.transactionId}>
             <td><div className="table-description"><span className={`transaction-mark small-mark ${item.type === 'income' ? 'mark-income' : 'mark-expense'}`}>{item.type === 'income' ? '＋' : '−'}</span><span><strong>{item.description || item.category || 'Movimiento'}</strong><small>{item.category || 'Sin categoría'} · {item.paymentMethod || 'pago'}</small>{item.receiptId && (receiptUrls[item.receiptId] ? <a className="text-button receipt-view-link" href={receiptUrls[item.receiptId]} target="_blank" rel="noreferrer">Abrir ticket</a> : <button className="text-button receipt-view-link" type="button" onClick={() => openReceipt(item.receiptId)}>Ver ticket</button>)}</span></div></td>
-            <td>{item.date || '—'}</td><td><span className={`status-pill ${item.status === 'planned' ? 'status-planned' : 'status-actual'}`}>{item.status === 'planned' ? 'Previsto' : 'Realizado'}</span></td><td className={`number-cell ${item.type === 'income' ? 'amount-income' : ''}`}>{item.type === 'income' ? '+' : '−'}{money.format(amountOf(item))}</td>
+            <td>{item.date || '—'}</td><td><span className={`status-pill ${item.status === 'planned' ? 'status-planned' : 'status-actual'}`}>{item.status === 'planned' ? 'Previsto' : 'Realizado'}</span>{item.status === 'planned' && <button className="text-button confirm-planned-button" type="button" onClick={() => handleConfirm(item)} disabled={confirmingId === item.transactionId}>{confirmingId === item.transactionId ? 'Confirmando…' : 'Confirmar'}</button>}</td><td className={`number-cell ${item.type === 'income' ? 'amount-income' : ''}`}>{item.type === 'income' ? '+' : '−'}{money.format(amountOf(item))}</td>
           </tr>)}</tbody></table></div>}
         </article>
       </section>
