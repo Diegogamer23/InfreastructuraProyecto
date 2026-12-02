@@ -1,104 +1,76 @@
 # Finanzas Claras — infraestructura AWS
 
-## Estado comprobado al 1 de diciembre de 2026
+## Estado actual
 
-La pila y el sitio se comprobaron directamente después de la publicación. La infraestructura de tickets está desplegada. La única solicitud sintética a Textract terminó con `SubscriptionRequiredException`, así que no se obtuvo un borrador.
+Verificado y publicado el **1 de diciembre de 2026** (hora de Cancún):
 
-| Parte | Estado comprobado |
+- CloudFormation: pila `Proyectoinfrainicial` en `UPDATE_COMPLETE`, con 37 recursos.
+- API Gateway: ocho rutas activas, todas protegidas por el JWT de Cognito.
+- Backend: tres funciones Lambda (Python 3.12) y tres tablas DynamoDB existentes.
+- Sitio React: publicado con S3 y CloudFront en [Finanzas Claras](https://d32bc7tq7qvtgu.cloudfront.net).
+- Tickets: bucket S3 privado con cifrado y eliminación automática a los 30 días.
+- OCR: Tesseract.js lee fotos JPG/PNG en el navegador. **Textract ya no forma parte del flujo.**
+
+La última actualización quitó de CloudFormation la ruta `/receipts/analyze`, su salida y el permiso `textract:AnalyzeExpense`. No se cambiaron ni reemplazaron tablas, cuentas Cognito ni datos de usuarios. El bucket del sitio y CloudFront se publican fuera de la pila.
+
+## Recorrido de una foto
+
+1. La persona inicia sesión. Cognito entrega los tokens que el frontend presenta a API Gateway.
+2. Al elegir o tomar una foto, Tesseract.js procesa la imagen localmente en el navegador y sugiere comercio, total, impuesto y fecha.
+3. La persona revisa y corrige los campos; la aplicación no guarda nada sin que confirme el gasto.
+4. API Gateway entrega una URL temporal de carga. El navegador adjunta el archivo directamente al bucket S3 privado.
+5. Lambda guarda el movimiento y el identificador del ticket en DynamoDB. El archivo permanece en S3.
+6. Al abrir un ticket, Lambda comprueba que pertenezca al usuario y entrega una URL temporal de lectura.
+
+El PDF se puede adjuntar, pero Tesseract.js no lo lee directamente; sus datos se capturan manualmente. Si la lectura falla o el importe no es claro, la persona puede completar los campos a mano. El OCR es una sugerencia, no una validación contable.
+
+Los archivos del worker, WebAssembly y modelo de español se sirven desde el mismo sitio y se descargan en la primera lectura (aprox. 5 MB). La foto no se manda a un proveedor de OCR. No hay costo de OCR por ticket ni hace falta actualizar el plan de AWS. El alojamiento, las solicitudes API y el almacenamiento de tickets siguen usando AWS y pueden generar cargos si se superan créditos o cuotas gratuitas; no se promete uso ilimitado sin costo.
+
+## Servicios
+
+| Servicio | Función en el proyecto |
 |---|---|
-| Cuenta y región | Identidad AWS verificada mediante AWS Core; ID omitido de la documentación pública. Región `us-east-1`. |
-| CloudFormation Proyectoinfrainicial | UPDATE_COMPLETE, 38 recursos; última actualización 2026-12-01 21:01:54 UTC |
-| API Gateway HTTP API | 9 rutas; las 3 rutas de tickets usan el JWT authorizer de Cognito |
-| Lambda | 3 funciones Python 3.12; DemoFunction tiene timeout de 30 s |
-| Tablas bajo demanda | TransactionsTable, CardsTable y BudgetsTable; no se reemplazaron |
-| Cognito | User Pool y cliente existentes; no se modificaron |
-| Bucket privado de tickets | proyectoinfrainicial-receiptsbucket-jv1zxmiuajek |
-| Sitio | https://d32bc7tq7qvtgu.cloudfront.net, distribución EH4B047E53TRH |
-| Bucket del sitio | finanzas-claras-web--20261109-4826, publicado fuera de CloudFormation |
-| GoalsTable | Sigue separada de la pila; no se consultó ni modificó |
+| S3 + CloudFront | S3 guarda los archivos del sitio; CloudFront los entrega al navegador. |
+| Cognito | Registro, confirmación del correo e inicio de sesión de los usuarios. |
+| API Gateway HTTP API | Recibe las solicitudes y valida el token de Cognito antes de dirigirlas. |
+| Lambda | Procesa movimientos, tarjetas, presupuestos y la emisión de URLs temporales para tickets. |
+| DynamoDB | Guarda movimientos, tarjetas y presupuestos en tablas separadas. |
+| S3 privado | Conserva los tickets adjuntos con acceso limitado al propietario. |
+| IAM | Da a cada Lambda solo los permisos que requiere para sus datos y logs. |
+| CloudWatch Logs | Conserva los registros técnicos de ejecución por siete días. |
+| CloudFormation | Describe y actualiza la infraestructura del backend y Cognito. |
 
-El inventario de CloudFormation confirma 38 recursos: los 31 anteriores y siete recursos nuevos para tickets (bucket y política privada, integración, permiso y tres rutas). Los eventos confirman que se crearon el 1 de diciembre entre 18:41 y 18:42 UTC. La actualización de 19:31 UTC solo actualizó `DemoFunction`; no cambió el inventario. El change set se revisó sin reemplazos ni eliminaciones de tablas, Cognito u otros recursos con datos. Los commits locales relacionados todavía no estaban en `origin/main` durante esta verificación: el despliegue de AWS se hizo directamente desde artefactos empaquetados.
+El diagrama editable está en [architecture.mmd](architecture.mmd). El proyecto no incluye actualmente metas, reportes ni avisos automáticos. El scaffold de CDK en [cdk/README.md](cdk/README.md) no está desplegado; la pila activa se administra con `template.yaml`.
 
-La evidencia resumida está en [evidence/16-receipts-deployment-2026-12-01.md](evidence/16-receipts-deployment-2026-12-01.md).
+## Rutas activas
 
-## Diagrama
+Todas las rutas requieren un JWT de Cognito.
 
-El diagrama editable está en [architecture.mmd](architecture.mmd). Incluye la carga directa a S3 y la limitación actual de acceso a Textract.
-
-## Recursos y responsabilidades
-
-| Servicio | Uso |
-|---|---|
-| S3 y CloudFront | El bucket del sitio sirve el frontend estático. Un bucket distinto guarda tickets temporalmente. |
-| Amazon Cognito | Administra registro e inicio de sesión y emite los JWT. |
-| API Gateway HTTP API | Valida JWT antes de invocar las rutas. CORS se limita al origen de CloudFront. |
-| Lambda DemoFunction | Movimientos y rutas de tickets; guarda en TransactionsTable. |
-| Lambda BudgetsFunction | Consulta y guarda presupuestos. |
-| Lambda CardsFunction | Consulta y guarda tarjetas manuales; no persiste PAN/CVV. |
-| DynamoDB | Tres tablas existentes, PAY_PER_REQUEST; el usuario se guarda bajo el claim sub. |
-| Amazon Textract | `AnalyzeExpense` está configurado. IAM simula `allowed` y el catálogo regional confirma `isAvailableIn` en `us-east-1`; la única llamada recibió `SubscriptionRequiredException` con el mensaje `The AWS Access Key Id needs a subscription for the service`. La métrica agregada registró una muestra y un `UserErrorCount` en el mismo minuto. El mensaje apunta a un requisito de suscripción, pero no se verificó por separado el estado de la cuenta. No se obtuvo borrador ni se repitió la llamada. DemoFunction traduce `OptInRequired` y `SubscriptionRequiredException` a HTTP 503. |
-| CloudWatch Logs | Retención configurada en siete días. |
-| CloudFormation | Administra la API, Cognito, Lambdas, tablas, roles, bucket y rutas. |
-
-## Sitio y API publicados
-
-Se subieron los 10 archivos de frontend/dist/ al bucket del sitio, con rutas y tipos MIME explícitos, sin borrar objetos previos. La invalidación /* de CloudFront EH4B047E53TRH terminó en Completed el 1 de diciembre de 2026.
-
-Comprobaciones HTTPS posteriores a la invalidación:
-
-- /: HTTP 200, HTML servido como text/html.
-- /manifest.webmanifest: HTTP 200, application/manifest+json; el JSON anuncia /share-ticket con método POST.
-- /share-target-worker.js: HTTP 200, application/javascript; el contenido incluye el manejador de archivos compartidos.
-- Los assets hash del build JS y CSS: HTTP 200 con sus tipos MIME.
-- Las tres rutas de tickets respondieron HTTP 401 sin JWT, también después de la actualización final de Lambda. API Gateway declara AuthorizationType=JWT para cada una.
-
-## Rutas API activas
-
-Las seis rutas preexistentes y las tres rutas de tickets están protegidas por el authorizer JWT de Cognito.
-
-| Método y ruta | Función | Uso |
+| Método y ruta | Lambda | Uso |
 |---|---|---|
-| GET /transactions | DemoFunction | Lista movimientos del usuario |
-| POST /transactions | DemoFunction | Guarda movimiento y, si aplica, receiptId e impuestos |
-| GET /budgets | BudgetsFunction | Lista presupuestos |
-| POST /budgets | BudgetsFunction | Guarda presupuesto |
-| GET /cards | CardsFunction | Lista tarjetas |
-| POST /cards | CardsFunction | Guarda tarjeta |
-| POST /receipts/upload-url | DemoFunction | Emite carga prefirmada de cinco minutos |
-| POST /receipts/analyze | DemoFunction | Verifica propiedad y solicita AnalyzeExpense |
-| GET /receipts/{receiptId} | DemoFunction | Emite URL de lectura de cinco minutos solo para el propietario |
+| `GET /transactions` | `DemoFunction` | Consulta movimientos propios. |
+| `POST /transactions` | `DemoFunction` | Guarda ingreso o gasto y, si se adjuntó, el identificador del ticket. |
+| `GET /budgets` | `BudgetsFunction` | Consulta presupuestos propios. |
+| `POST /budgets` | `BudgetsFunction` | Crea o actualiza un presupuesto. |
+| `GET /cards` | `CardsFunction` | Consulta tarjetas propias. |
+| `POST /cards` | `CardsFunction` | Crea o actualiza una tarjeta manual. |
+| `POST /receipts/upload-url` | `DemoFunction` | Solicita una URL temporal para cargar un ticket. |
+| `GET /receipts/{receiptId}` | `DemoFunction` | Solicita una URL temporal de lectura para el ticket propio. |
 
-API base: https://3wsywaa6oh.execute-api.us-east-1.amazonaws.com
+Sitio: [Finanzas Claras](https://d32bc7tq7qvtgu.cloudfront.net)
 
-## Seguridad y límites comprobados
+API: `https://3wsywaa6oh.execute-api.us-east-1.amazonaws.com`
 
-- El bucket de tickets bloquea acceso público, cifra con AES-256, deniega transporte inseguro, limita CORS al origen de CloudFront y elimina los objetos bajo receipts/ tras 30 días.
-- La API permite CORS solo desde https://d32bc7tq7qvtgu.cloudfront.net. El rol de DemoFunction accede a objetos bajo receipts/* y a textract:AnalyzeExpense.
-- La Lambda obtiene userId del claim sub de Cognito. Los bytes van del navegador a S3 con POST prefirmado; no pasan por API Gateway.
-- Un PDF sintético de 872 bytes se cargó mediante POST prefirmado (HTTP 204). Se comprobó cifrado AES256, lectura del propietario (HTTP 200) y rechazo de otra identidad (HTTP 404). El objeto sintético se eliminó después.
-- Si S3 confirma la carga pero el análisis falla, el frontend conserva `receiptId` para completar el gasto manualmente y asociar el ticket al movimiento. Este fallback está publicado; no se verificó con una sesión Cognito real.
-- La llamada única de prueba a Textract devolvió SubscriptionRequiredException; el log de Lambda y las métricas de AnalyzeExpense sitúan un error 4xx en el mismo minuto, sin identificar la causa exacta. No produjo borrador y no se repitió. Cost Explorer reportó USD 0.00 estimados y uso 0 para Textract el 1 de diciembre; la cifra del mismo día es provisional, no una factura final.
-- No se confirmó una sesión Cognito de demostración aislada. Por eso no se probó una llamada autorizada desde el navegador ni se guardó un movimiento en AWS. La asociación de receiptId e impuestos se cubre con pruebas unitarias.
-- Web Share Target está configurado y sus archivos se sirven, pero solo aparece cuando la app web está instalada y el navegador/sistema admite Web Share Target. No se probó desde un teléfono.
-- No hay AWS Budgets ni alertas de presupuesto configurados.
+## Verificación y límites
 
-## Verificaciones locales
+- Frontend: siete pruebas de parser, `npm run lint` y `npm run build` pasaron.
+- Backend: seis pruebas, `compileall` y pruebas de carga, autorización por propietario y asociación del ticket pasaron.
+- Plantilla: `cfn-lint --non-zero-exit-code error` salió correctamente; conserva tres avisos `W3002` porque el código Lambda local se empaqueta con `cloudformation package`.
+- Publicación HTTPS: el sitio, la ruta de movimientos y los recursos OCR (worker, WebAssembly y modelo español) respondieron HTTP 200.
+- API sin token: `POST /receipts/upload-url` respondió HTTP 401, como corresponde a una ruta protegida.
+- No se probó en esta revisión una sesión Cognito real, guardar un movimiento desde una cuenta real ni compartir desde un teléfono. Se necesita iniciar sesión con una cuenta de prueba para confirmar ese tramo de navegador. Web Share Target depende de que el navegador y sistema lo soporten y de instalar la PWA.
+- No hay alertas de AWS Budgets configuradas; Billing, créditos y costos deben revisarse por separado.
 
-- 9 pruebas de backend: pasaron, incluida la traducción de SubscriptionRequiredException y OptInRequired a HTTP 503.
-- npm run lint: pasó.
-- npm run build con los tres valores públicos de frontend/.env.example: pasó.
-- cfn-lint --non-zero-exit-code error sobre la plantilla empaquetada final: pasó.
-- Los ZIP sitúan handler.py y receipt_service.py en la raíz esperada por Lambda. CodeSha256 de DemoFunction es Wxha6sts1nv9XTINp2At3m8DpKqtNbH0bZ+k4SSG15I= y coincide con el ZIP corregido; los hashes de Cards y Budgets siguen coincidiendo con sus ZIP desplegados.
-- npm audit y npm audit --omit=dev: sin vulnerabilidades después de actualizar dependencias de desarrollo dentro de sus rangos.
+## Antecedente de Textract
 
-## Alcance histórico
-
-El recorte de noviembre retiró PlanningFunction, sus rutas y recursos, y dejó 31 recursos, tres Lambdas y seis rutas. La tabla GoalsTable permanece fuera de la pila por separado; la aplicación no la usa.
-
-El scaffold de CDK en [cdk/](cdk/README.md) no está desplegado y no sustituye al flujo actual de CloudFormation.
-
-La consulta AWS Price List API del 1 de diciembre de 2026 devolvió para Textract AnalyzeExpense en us-east-1 USD 0.01 por página hasta el primer millón y USD 0.008 por página después. Cost Explorer mostró USD 0.00 y uso 0 el día de la prueba, con `Estimated=true`; no es una factura final. No hay una página procesada confirmada.
-
-## Actualizar infraestructura
-
-El despliegue comprobado usa el bucket de artefactos cf-templates-1gdqe4ayik5za-us-east-1 y el prefijo finanzas-claras/receipt-feature-20261130/final/. La plantilla empaquetada más reciente está bajo `final/update-cards-logs-scope-20261201/template.packaged.yaml` y referencia ZIPs ya existentes cuyo contenido y rutas se comprobaron. El change set `DynamicCardsLogArnScope20261201v1` se revisó con una sola modificación de metadata y sin reemplazos; la pila terminó `UPDATE_COMPLETE` a las 21:02 UTC. Para futuras actualizaciones, configura WebAppOrigin con el origen del sitio y revisa todas las acciones antes de ejecutar.
+Una prueba previa de Textract devolvió `SubscriptionRequiredException` y no generó un borrador. Por la restricción de plan gratuito, se retiraron esa integración y su permiso IAM; no se volvió a llamar al servicio. El detalle histórico se conserva en [evidence/16-receipts-deployment-2026-12-01.md](evidence/16-receipts-deployment-2026-12-01.md), separado del estado actual.

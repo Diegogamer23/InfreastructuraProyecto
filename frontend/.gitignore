@@ -12,6 +12,8 @@ node_modules
 dist
 dist-ssr
 *.local
+public/ocr/**
+/spa.traineddata
 
 # Editor directories and files
 .vscode/*

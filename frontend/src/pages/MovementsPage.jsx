@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  analyzeReceipt,
   createReceiptUpload,
   createTransaction,
   getReceiptUrl,
@@ -8,6 +7,7 @@ import {
 } from '../services/api.js'
 import { useTransactions } from '../hooks/useTransactions.js'
 import { consumeSharedReceipt } from '../services/sharedReceipt.js'
+import { readReceiptImage } from '../services/receiptOcr.js'
 
 const money = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' })
 const now = new Date()
@@ -45,6 +45,7 @@ export default function MovementsPage() {
   const [saving, setSaving] = useState(false)
   const [receiptId, setReceiptId] = useState('')
   const [receiptBusy, setReceiptBusy] = useState(false)
+  const [receiptProgress, setReceiptProgress] = useState(0)
   const [receiptError, setReceiptError] = useState(initialReceiptError)
   const [receiptMessage, setReceiptMessage] = useState('')
   const [receiptUrls, setReceiptUrls] = useState({})
@@ -78,53 +79,57 @@ export default function MovementsPage() {
     }
 
     setReceiptBusy(true)
-    let upload
-    let uploaded = false
+    setReceiptProgress(0)
+    let draft = null
+    let readError = ''
     try {
-      upload = await createReceiptUpload(receiptFile)
-      await uploadReceiptFile(receiptFile, upload)
-      uploaded = true
-      const result = await analyzeReceipt(upload.receiptId)
-      const draft = result.draft || {}
-      const currencyCode = String(draft.currency || '').toUpperCase()
-      const foreignCurrency = Boolean(currencyCode && currencyCode !== 'MXN')
-      const lowConfidence = Number(draft.confidence) < 65
-      const detectedAmount = draft.amount && !foreignCurrency && !lowConfidence ? money.format(Number(draft.amount)) : ''
-      const dateNote = draft.rawDate && !draft.date ? ` La fecha detectada fue ${draft.rawDate}; revísala.` : ''
-      const currencyNote = foreignCurrency ? ` El ticket está en ${currencyCode}; no hice conversión. Captura el equivalente en MXN.` : ''
-      const unknownCurrencyNote = !currencyCode && draft.amount ? ' No pude confirmar la moneda; verifica que el monto corresponda a MXN.' : ''
-      const confidenceNote = lowConfidence ? ' La lectura del total tuvo poca confianza; no lo cargué automáticamente. Captúralo manualmente.' : ''
+      const isPdf = receiptFile.type === 'application/pdf'
+      if (!isPdf) {
+        setReceiptMessage('Leyendo la foto en este dispositivo…')
+        try {
+          draft = await readReceiptImage(receiptFile, setReceiptProgress)
+        } catch {
+          readError = 'No pude leer el texto de la foto. Puedes completar los datos manualmente.'
+        }
+      }
 
-      setReceiptId(upload.receiptId)
+      setReceiptMessage('Guardando el ticket en tu espacio privado…')
+      let uploaded = false
+      try {
+        const upload = await createReceiptUpload(receiptFile)
+        await uploadReceiptFile(receiptFile, upload)
+        setReceiptId(upload.receiptId)
+        uploaded = true
+      } catch (uploadError) {
+        setReceiptError(`${uploadError.message || 'No se pudo guardar el ticket.'}${draft?.amount ? ' La sugerencia leída sigue en el formulario; puedes guardar el gasto sin adjunto.' : ''}`)
+      }
+
       setForm((current) => ({
         ...current,
         type: 'expense',
         status: 'actual',
-        amount: foreignCurrency || lowConfidence ? '' : (draft.amount || ''),
-        tax: foreignCurrency ? '' : (draft.tax || ''),
+        amount: draft?.currency && draft.currency !== 'MXN' ? '' : (draft?.amount || ''),
+        tax: draft?.currency && draft.currency !== 'MXN' ? '' : (draft?.tax || ''),
         category: 'otros',
-        description: draft.merchant || receiptFile.name,
-        date: draft.date || current.date,
+        description: draft?.merchant || receiptFile.name,
+        date: draft?.date || current.date,
       }))
-      setReceiptMessage(
-        detectedAmount
-          ? `Ticket leído. Total reconocido: ${detectedAmount}. Revisa y corrige los datos antes de guardar.${dateNote}`
-          : `Ticket leído. Revisa los datos antes de guardar.${confidenceNote}${currencyNote}${unknownCurrencyNote}${dateNote}`,
-      )
-    } catch (requestError) {
-      if (uploaded && upload?.receiptId) {
-        setReceiptId(upload.receiptId)
-        setForm((current) => ({
-          ...current,
-          type: 'expense',
-          description: current.description || receiptFile.name,
-        }))
-        setReceiptError(`${requestError.message || 'No se pudo leer el ticket.'} El archivo ya se guardó en privado; puedes completar el gasto manualmente y quedará asociado al guardarlo.`)
+
+      if (isPdf) {
+        setReceiptMessage(uploaded
+          ? 'PDF adjuntado. Captura el monto, impuesto y fecha manualmente; el navegador no procesa PDF con OCR.'
+          : 'No se adjuntó el PDF. Captura el monto, impuesto y fecha manualmente.')
+      } else if (readError) {
+        setReceiptMessage(`${readError} ${uploaded ? 'El ticket quedó adjunto.' : 'No se pudo adjuntar el archivo.'}`)
       } else {
-        setReceiptError(requestError.message || 'No se pudo leer el ticket. Captura el gasto manualmente.')
+        const amountNote = draft?.amount ? ` Total sugerido: ${money.format(Number(draft.amount))}.` : ' No identifiqué el total; captura el monto manualmente.'
+        const currencyNote = draft?.currency && draft.currency !== 'MXN' ? ` Detecté ${draft.currency}; no hice conversión, captura el equivalente en MXN.` : draft?.amount && !draft.currency ? ' Confirma que el importe esté en MXN.' : ''
+        const uploadNote = uploaded ? ' El ticket quedó adjunto.' : ' El archivo no se guardó como adjunto.'
+        setReceiptMessage(`Lectura terminada en tu dispositivo.${amountNote}${currencyNote}${uploadNote} Revisa y corrige los datos antes de guardar.`)
       }
     } finally {
       setReceiptBusy(false)
+      setReceiptProgress(0)
     }
   }, [])
 
@@ -248,8 +253,8 @@ export default function MovementsPage() {
                 </button>
               </div>
             </div>
-            <small id="receipt-help" className="receipt-help">Toma una foto, elige una imagen o PDF de una página (hasta 10 MB), o comparte el archivo desde otra app. Para compartirlo directamente, instala Finanzas Claras desde el navegador. El ticket se guarda en privado y se elimina después de 30 días.</small>
-            {receiptBusy && <p className="receipt-status" role="status">Subiendo y leyendo el ticket…</p>}
+            <small id="receipt-help" className="receipt-help">Toma una foto, elige una imagen o PDF de una página (hasta 10 MB), o comparte el archivo desde otra app. Las fotos se leen en este dispositivo; los PDF se adjuntan para captura manual. Para compartir desde otra app, instala Finanzas Claras desde el navegador. El ticket se guarda en privado y se elimina después de 30 días.</small>
+            {receiptBusy && <p className="receipt-status" role="status">{receiptProgress > 0 ? `Leyendo la foto: ${receiptProgress}%…` : 'Preparando lectura local y guardando el ticket…'}</p>}
             {receiptError && <div className="alert alert-error" role="alert">{receiptError}</div>}
             {receiptMessage && <div className="alert alert-success" role="status">{receiptMessage}</div>}
           </div>

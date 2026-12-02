@@ -19,22 +19,20 @@ flowchart LR
     Budget --> BudgetTable[(DynamoDB BudgetsTable<br/>userId + budgetKey<br/>PAY_PER_REQUEST)]
     Cards --> CardsTable[(DynamoDB CardsTable<br/>userId + cardId<br/>PAY_PER_REQUEST)]
 
-    subgraph ReceiptFlow[Importación de tickets desplegada; Textract no devolvió borrador]
+    subgraph ReceiptFlow[Foto: OCR local y archivo privado en S3]
+        Browser -->|Selecciona foto JPG o PNG| OCR[Tesseract.js y modelo español<br/>se ejecutan en el dispositivo]
+        OCR -->|Sugerencias editables| Browser
         Browser -->|POST /receipts/upload-url con JWT| API
-        Tx -->|Crea URL POST prefirmada| Browser
-        Browser -->|Carga directa a S3| ReceiptsBucket[(S3 ReceiptsBucket privado<br/>AES256; borrado a 30 días)]
-        Browser -->|POST /receipts/analyze con JWT| API
-        Tx -->|Comprueba sub y propiedad| ReceiptsBucket
-        Tx -->|AnalyzeExpense| Textract[Amazon Textract<br/>SubscriptionRequiredException]
-        Textract -->|Si responde: borrador revisable| Browser
-        Browser -->|Tras revisión: POST /transactions| API
+        Tx -->|URL POST prefirmada| Browser
+        Browser -->|Carga el archivo original| ReceiptsBucket[(S3 ReceiptsBucket privado<br/>AES256; borrado a 30 días)]
+        Browser -->|Tras revisar: POST /transactions| API
         Tx -->|Guarda movimiento + receiptId| TxTable
         Browser -->|GET /receipts/id con JWT| API
+        Tx -->|Verifica propietario y firma URL| ReceiptsBucket
         Tx -->|URL temporal solo al propietario| Browser
         IAM[Rol IAM DemoFunction<br/>S3 limitado a receipts/*]
         Tx -. usa .-> IAM
         IAM -. permite .-> ReceiptsBucket
-        IAM -. permite .-> Textract
     end
 
     Tx --> Logs[Amazon CloudWatch Logs<br/>Retención 7 días]

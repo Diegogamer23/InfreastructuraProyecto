@@ -63,3 +63,15 @@ La prueba de acceso sin token y la prueba sintética con claim de usuario no equ
 - El build usó las tres variables públicas de frontend/.env.example; no se versionaron archivos .env.
 - Al preparar esta evidencia, `main` local llevaba tres commits de la función por delante de `origin/main`; GitHub no otorgaba permiso Write a la cuenta conectada. Los recursos AWS ya estaban desplegados desde artefactos empaquetados; el push Git seguía pendiente.
 - Tras obtener Write, se subieron los cuatro commits pendientes sin force y se confirmó el 1 de diciembre a las 21:49 UTC que `main` y `origin/main` coincidían en `12d8b6e70bdf5699d80833f81e26cedc46f5b420`. La actualización de diagnóstico posterior también llegó a `origin/main` como `8b3f13ff4c448e5717750abd9f94bf0655a305a6`; antes de esta revalidación, no había commits pendientes.
+
+## Actualización final: OCR local, 1 de diciembre de 2026
+
+Para evitar depender del entitlement de Textract o cambiar el plan de la cuenta, se reemplazó la lectura en AWS por Tesseract.js en el navegador. Esta sección describe el estado posterior al cambio; los eventos y pruebas anteriores de Textract se conservan arriba como historial.
+
+- La pila `Proyectoinfrainicial` terminó en `UPDATE_COMPLETE`. El cambio quitó `POST /receipts/analyze`, su salida y el permiso IAM `textract:AnalyzeExpense`. No se eliminaron tablas ni datos; la pila quedó con 37 recursos.
+- API Gateway presenta ocho rutas activas y las ocho usan el authorizer JWT de Cognito. `POST /receipts/upload-url` devolvió HTTP 401 sin token, confirmando que sigue protegido.
+- La nueva versión de `DemoFunction` está activa en Python 3.12 y mantiene el flujo de carga privada a S3 y guardado del movimiento. El backend no llama a Textract.
+- Se publicó `frontend/dist` en el bucket del sitio mediante sincronización sin opción de borrado. CloudFront completó la invalidación. La portada, `/app/movements`, el worker OCR, el WebAssembly y el modelo español respondieron HTTP 200.
+- Comprobaciones locales posteriores al cambio: siete pruebas frontend, seis pruebas backend, ESLint, build Vite y `compileall` pasaron. `cfn-lint --non-zero-exit-code error Proyecto_Infra/template.yaml` terminó con código 0 y tres avisos `W3002` relacionados con `CodeUri` local que se resuelve al empaquetar.
+- No se volvió a llamar a Textract. El OCR de foto no tiene cobro por página; el alojamiento estático, las llamadas de API, las cargas S3 y DynamoDB siguen sujetos al consumo normal de AWS.
+- Sigue pendiente la prueba con una sesión Cognito real: autenticarse en el sitio, escanear un ticket propio, revisar el borrador, guardar el movimiento y abrir el adjunto. También falta validar compartir desde un teléfono con la PWA instalada. Las pruebas automatizadas y los chequeos HTTP no sustituyen esa comprobación de usuario.

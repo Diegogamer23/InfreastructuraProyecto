@@ -10,7 +10,6 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from receipt_service import (
     ReceiptServiceError,
-    analyze_receipt,
     create_upload,
     ensure_receipt_exists,
     get_receipt_url,
@@ -182,10 +181,6 @@ def handler(event, context):
         route_key = str(event.get("routeKey", ""))
         if route_key == "POST /receipts/upload-url":
             return response(200, create_upload(user_id, parse_body(event)))
-        if route_key == "POST /receipts/analyze":
-            payload = parse_body(event)
-            receipt_id = normalize_receipt_id(str(payload.get("receiptId", "")))
-            return response(200, analyze_receipt(user_id, receipt_id))
         if route_key == "GET /receipts/{receiptId}":
             path_parameters = event.get("pathParameters") or {}
             receipt_id = normalize_receipt_id(str(path_parameters.get("receiptId", "")))

@@ -5,7 +5,7 @@ Metadata:
   AWSToolsMetrics:
     AWSAgentToolkit: aws-cloudformation@3
   com.aws.cloudformation.Context:
-    arch: React/CloudFront -> HTTP API/JWT -> Lambda/DynamoDB; el navegador carga tickets directamente a S3 privado y Lambda solicita Textract.
+    arch: React/CloudFront ejecuta OCR local; HTTP API/JWT -> Lambda/DynamoDB y S3 privado para adjuntos de tickets.
     must:
       - La identidad de usuario proviene del claim sub validado por Cognito.
       - Conservar nombres físicos y recursos persistentes; no reemplazar tablas, Cognito ni GoalsTable externa.
@@ -15,10 +15,10 @@ Metadata:
       - Proyecto_Infra/receipt-import.md
   FinanzasClaras:
     Architecture: >-
-      React se sirve desde S3 mediante CloudFront. API Gateway valida JWT de Cognito
-      antes de invocar Lambda; las funciones guardan movimientos, tarjetas y
-      presupuestos en sus tablas DynamoDB. La importación carga tickets directamente
-      a S3 privado y usa Textract AnalyzeExpense para proponer un borrador revisable.
+      React se sirve desde S3 mediante CloudFront. Las fotos de tickets se leen en el
+      navegador con Tesseract.js y los campos sugeridos se revisan antes de guardar.
+      API Gateway valida JWT de Cognito; Lambda guarda datos en DynamoDB y gestiona
+      cargas privadas de tickets a S3.
     ReceiptFlow: >-
       Los bytes del ticket viajan del navegador a S3 mediante una carga prefirmada;
       API Gateway solo recibe metadatos e identificadores. El ticket se asocia al
@@ -26,7 +26,7 @@ Metadata:
     SecurityConstraints:
       - La identidad se toma del claim sub del JWT validado por Cognito.
       - El bucket de tickets bloquea acceso público, cifra en reposo y exige HTTPS.
-      - Los permisos Lambda se limitan a receipts/* y textract:AnalyzeExpense.
+      - Los permisos Lambda se limitan a receipts/*; el navegador no usa credenciales AWS.
       - Las URL prefirmadas duran cinco minutos y el navegador no contiene credenciales AWS.
       - Web Share Target requiere instalar la aplicación web y que navegador y sistema lo admitan.
 
@@ -244,10 +244,6 @@ Resources:
                 Resource: !Sub "${ReceiptsBucket.Arn}/receipts/*"
               - Effect: Allow
                 Action:
-                  - textract:AnalyzeExpense
-                Resource: "*"
-              - Effect: Allow
-                Action:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Resource: !Sub "${DemoFunctionLogGroup.Arn}:*"
@@ -376,15 +372,6 @@ Resources:
       AuthorizerId: !Ref FinanceJwtAuthorizer
       Target: !Sub "integrations/${ReceiptsIntegration}"
 
-  AnalyzeReceiptRoute:
-    Type: AWS::ApiGatewayV2::Route
-    Properties:
-      ApiId: !Ref TransactionsHttpApi
-      RouteKey: "POST /receipts/analyze"
-      AuthorizationType: JWT
-      AuthorizerId: !Ref FinanceJwtAuthorizer
-      Target: !Sub "integrations/${ReceiptsIntegration}"
-
   GetReceiptRoute:
     Type: AWS::ApiGatewayV2::Route
     Properties:
@@ -449,7 +436,6 @@ Resources:
       - CreateTransactionRoute
       - ListTransactionsRoute
       - CreateReceiptUploadUrlRoute
-      - AnalyzeReceiptRoute
       - GetReceiptRoute
       - GetBudgetsRoute
       - SaveBudgetRoute
@@ -633,10 +619,6 @@ Outputs:
   CreateReceiptUploadUrl:
     Description: "Endpoint autenticado para solicitar una carga temporal de ticket"
     Value: !Sub "${TransactionsHttpApi.ApiEndpoint}/receipts/upload-url"
-
-  AnalyzeReceiptUrl:
-    Description: "Endpoint autenticado para leer un ticket con Textract"
-    Value: !Sub "${TransactionsHttpApi.ApiEndpoint}/receipts/analyze"
 
   CognitoUserPoolId:
     Description: "Identificador del User Pool para configurar React"

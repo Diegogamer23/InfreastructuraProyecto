@@ -34,11 +34,6 @@ def api_event(route_key, method, body=None, user_id="user-test-1", path_paramete
 
 
 class ReceiptServiceTests(unittest.TestCase):
-    def test_normalizes_mexican_receipt_amounts(self):
-        self.assertEqual(receipt_service.normalize_amount("$1,234.50 MXN"), "1234.50")
-        self.assertEqual(receipt_service.normalize_amount("1.234,50"), "1234.50")
-        self.assertIsNone(receipt_service.normalize_amount("sin total"))
-
     def test_upload_url_is_scoped_to_user_and_limited(self):
         signed_post = {"url": "https://s3.example/upload", "fields": {"key": "receipt"}}
         with patch.object(receipt_service.s3, "generate_presigned_post", return_value=signed_post) as create_post:
@@ -49,30 +44,6 @@ class ReceiptServiceTests(unittest.TestCase):
         args = create_post.call_args.kwargs
         self.assertTrue(args["Key"].startswith("receipts/user-42/"))
         self.assertIn(["content-length-range", 1, 10 * 1024 * 1024], args["Conditions"])
-
-    def test_analyze_expense_returns_fields_for_manual_review(self):
-        receipt_id = str(uuid4())
-        response = {
-            "ExpenseDocuments": [{
-                "SummaryFields": [
-                    {"Type": {"Text": "TOTAL"}, "ValueDetection": {"Text": "$249.50", "Confidence": 98.5, "Currency": {"Code": "MXN"}}},
-                    {"Type": {"Text": "VENDOR_NAME"}, "ValueDetection": {"Text": "Tienda de prueba", "Confidence": 97}},
-                    {"Type": {"Text": "INVOICE_RECEIPT_DATE"}, "ValueDetection": {"Text": "2026-11-20", "Confidence": 95}},
-                ],
-                "LineItemGroups": [],
-            }]
-        }
-        with patch.object(receipt_service, "head_receipt", return_value=("receipts/user-42/id", {"ContentLength": 900})) as head_receipt, patch.object(
-            receipt_service.textract, "analyze_expense", return_value=response
-        ) as analyze_expense:
-            result = receipt_service.analyze_receipt("user-42", receipt_id)
-
-        self.assertEqual(result["draft"]["amount"], "249.50")
-        self.assertEqual(result["draft"]["merchant"], "Tienda de prueba")
-        self.assertEqual(result["draft"]["date"], "2026-11-20")
-        self.assertEqual(result["draft"]["currency"], "MXN")
-        head_receipt.assert_called_once_with("user-42", receipt_id)
-        analyze_expense.assert_called_once()
 
     def test_read_url_checks_receipt_under_authenticated_user_prefix(self):
         receipt_id = str(uuid4())
@@ -98,22 +69,6 @@ class ReceiptServiceTests(unittest.TestCase):
 
         self.assertEqual(error.exception.status_code, 404)
 
-    def test_textract_subscription_errors_are_reported_as_service_unavailable(self):
-        receipt_id = str(uuid4())
-        for code in ("SubscriptionRequiredException", "OptInRequired"):
-            with self.subTest(error_code=code):
-                denied = ClientError(
-                    {"Error": {"Code": code, "Message": "Not enabled"}},
-                    "AnalyzeExpense",
-                )
-                with patch.object(receipt_service, "head_receipt", return_value=("receipts/user-42/id", {"ContentLength": 900})), patch.object(
-                    receipt_service.textract, "analyze_expense", side_effect=denied
-                ):
-                    with self.assertRaises(receipt_service.ReceiptServiceError) as error:
-                        receipt_service.analyze_receipt("user-42", receipt_id)
-
-                self.assertEqual(error.exception.status_code, 503)
-
     def test_rejects_unsupported_upload_type(self):
         with self.assertRaises(receipt_service.ReceiptServiceError) as error:
             receipt_service.create_upload("user-42", {"contentType": "text/plain"})
@@ -130,13 +85,12 @@ class ReceiptApiFlowTests(unittest.TestCase):
     def tearDown(self):
         handler_module.table = self.original_table
 
-    def test_upload_analyze_and_save_receipt_on_expense(self):
+    def test_upload_and_save_receipt_on_expense(self):
         receipt_id = str(uuid4())
         with patch.object(handler_module, "create_upload", return_value={"receiptId": receipt_id, "uploadUrl": "https://s3.example/upload"}), patch.object(
-            handler_module, "analyze_receipt", return_value={"receiptId": receipt_id, "draft": {"amount": "249.50"}}
-        ), patch.object(handler_module, "ensure_receipt_exists") as check_owner:
+            handler_module, "ensure_receipt_exists"
+        ) as check_owner:
             upload = handler_module.handler(api_event("POST /receipts/upload-url", "POST", {"contentType": "image/jpeg"}), None)
-            analyzed = handler_module.handler(api_event("POST /receipts/analyze", "POST", {"receiptId": receipt_id}), None)
             saved = handler_module.handler(api_event(
                 "POST /transactions",
                 "POST",
@@ -144,7 +98,6 @@ class ReceiptApiFlowTests(unittest.TestCase):
             ), None)
 
         self.assertEqual(upload["statusCode"], 200)
-        self.assertEqual(json.loads(analyzed["body"])["draft"]["amount"], "249.50")
         self.assertEqual(saved["statusCode"], 201)
         self.assertEqual(self.table.put_item.call_args.kwargs["Item"]["receiptId"], receipt_id)
         self.assertEqual(str(self.table.put_item.call_args.kwargs["Item"]["tax"]), "23.76")

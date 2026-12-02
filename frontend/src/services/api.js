@@ -81,13 +81,6 @@ export async function uploadReceiptFile(file, upload) {
   }
 }
 
-export function analyzeReceipt(receiptId) {
-  return apiRequest('/receipts/analyze', {
-    method: 'POST',
-    body: JSON.stringify({ receiptId }),
-  })
-}
-
 export function getReceiptUrl(receiptId) {
   return apiRequest(`/receipts/${encodeURIComponent(receiptId)}`)
 }

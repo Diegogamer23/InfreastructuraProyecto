@@ -7,13 +7,13 @@ Aplicación web académica para registrar información financiera manual y consu
 Verificado el 1 de diciembre de 2026 en AWS `us-east-1`:
 
 - Pila `Proyectoinfrainicial`: `UPDATE_COMPLETE`, 38 recursos.
-- Tres funciones Lambda Python 3.12 y nueve rutas API protegidas con JWT de Amazon Cognito.
+- Tres funciones Lambda Python 3.12 y ocho rutas API protegidas con JWT de Amazon Cognito.
 - Tres tablas DynamoDB vigentes, con capacidad `PAY_PER_REQUEST`; la función de tickets reutiliza `TransactionsTable`.
 - El bucket de tickets es privado, cifra los objetos y los elimina a los 30 días.
 - El frontend React se publica en S3 y se sirve con CloudFront, por separado de CloudFormation.
 - `Proyecto_Infra/template.yaml` incluye la infraestructura activa de tickets.
 
-La integración de carga y lectura privada está desplegada. El único análisis sintético de Textract terminó con `SubscriptionRequiredException`, así que no se obtuvo un borrador y el análisis automático no está comprobado como disponible. El estado y límites verificados están en [`Proyecto_Infra/README.md`](Proyecto_Infra/README.md) y [`Proyecto_Infra/receipt-import.md`](Proyecto_Infra/receipt-import.md). AWS conserva una tabla antigua `GoalsTable` fuera de esta pila; la aplicación no la usa.
+Las fotos de tickets se leen en el navegador con Tesseract.js; el archivo se adjunta después a S3 privado. Esto evita una llamada pagada por página a un servicio de OCR. La cuenta AWS sigue usando recursos existentes para alojar el sitio, guardar los tickets y persistir movimientos; el consumo de AWS puede generar cargos si rebasa créditos o cuotas gratuitas. No es necesario cambiar de plan para usar el OCR local.
 
 ## Funcionalidades actuales
 
@@ -22,7 +22,7 @@ La integración de carga y lectura privada está desplegada. El único análisis
 - Consultar el resumen y hasta los últimos 100 movimientos.
 - Crear o actualizar presupuestos mensuales por categoría.
 - Registrar o actualizar datos manuales de tarjetas: nombre, emisor, límite, saldo y fechas de corte y pago.
-- Cargar un ticket JPG, PNG o PDF de una página a S3 privado y revisar un borrador editable cuando Textract lo devuelve.
+- Adjuntar tickets JPG, PNG o PDF de una página a S3 privado. En fotos se sugieren comercio, total, impuesto y fecha mediante OCR local; en PDF se capturan los datos manualmente. La persona revisa el borrador antes de guardar.
 
 Las metas, los reportes mensuales y los avisos automáticos se retiraron. Tampoco hay conexión bancaria, pagos ni cargos automáticos.
 
@@ -37,9 +37,12 @@ flowchart LR
   B -->|Solicitud HTTPS con JWT| API[API Gateway HTTP API]
   API -->|Valida el JWT| C
   API -->|GET y POST /transactions| TX[Lambda movimientos]
-  B -->|Carga directa prefirmada| RB[S3 privado de tickets]
-  API -->|Rutas de ticket autenticadas| TX
-  TX -->|AnalyzeExpense| TR[Textract]
+  B -->|Lee la foto localmente| OCR[Tesseract.js en navegador]
+  OCR -->|Sugerencias editables| B
+  B -->|Solicita URL de carga| API
+  TX -->|Entrega URL prefirmada| B
+  B -->|Carga archivo| RB[S3 privado de tickets]
+  B -->|Consulta o guarda| API
   API -->|GET y POST /budgets| BG[Lambda presupuestos]
   API -->|GET y POST /cards| CD[Lambda tarjetas]
   TX --> T[(DynamoDB TransactionsTable)]
@@ -63,7 +66,6 @@ El diagrama detallado está en [`Proyecto_Infra/architecture.mmd`](Proyecto_Infr
 | `GET /cards` | `CardsFunction` | Consultar tarjetas propias |
 | `POST /cards` | `CardsFunction` | Crear o actualizar una tarjeta |
 | `POST /receipts/upload-url` | `DemoFunction` | Solicitar carga temporal privada a S3 |
-| `POST /receipts/analyze` | `DemoFunction` | Verificar propiedad y solicitar borrador a Textract |
 | `GET /receipts/{receiptId}` | `DemoFunction` | Solicitar lectura temporal del ticket propio |
 
 - **Sitio:** https://d32bc7tq7qvtgu.cloudfront.net
@@ -73,11 +75,11 @@ Cada función obtiene el identificador de usuario de los claims del JWT validado
 
 ## Verificaciones recientes
 
-- Las comprobaciones locales de la última revisión: nueve pruebas backend, lint y build frontend, y `cfn-lint` sobre la plantilla empaquetada.
-- La página, el manifiesto, el service worker y los assets del build responden `200` desde CloudFront.
-- Las tres rutas de tickets aparecen con authorizer JWT y rechazan llamadas sin token con `401`.
-- Un PDF sintético se cargó a S3, se leyó con URL temporal propia y otra identidad recibió `404`; el objeto fue eliminado.
-- Textract no devolvió un borrador. No se probó una sesión Cognito autorizada desde navegador ni se guardó un movimiento de prueba en datos reales.
+- En esta versión: siete pruebas del parser, seis pruebas backend, lint y build frontend pasaron. `cfn-lint` terminó sin errores; dejó tres avisos `W3002` por las rutas locales de código que se empaquetan antes de desplegar.
+- La página, la ruta `/app/movements`, el worker OCR, WebAssembly y el modelo español responden `200` desde CloudFront.
+- Las ocho rutas API activas usan el authorizer JWT de Cognito. `POST /receipts/upload-url` responde `401` sin token.
+- Textract y su permiso IAM se retiraron. La lectura OCR de fotos ocurre localmente; los PDF se adjuntan y se capturan manualmente.
+- Falta confirmar con una sesión Cognito real el guardado y lectura de un movimiento con ticket desde el navegador, y probar Web Share Target en un teléfono con la PWA instalada.
 
 La evidencia actual está en [`Proyecto_Infra/evidence/16-receipts-deployment-2026-12-01.md`](Proyecto_Infra/evidence/16-receipts-deployment-2026-12-01.md). Los JSON anteriores son históricos y describen versiones previas.
 
