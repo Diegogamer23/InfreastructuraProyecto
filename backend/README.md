@@ -1,64 +1,55 @@
 # Backend serverless
 
-El frontend llama a API Gateway desde `frontend/src/services/api.js`. Amazon Cognito entrega un JWT de sesión y API Gateway valida el token antes de invocar una función. Cada handler deriva el `userId` del claim validado `sub` y usa un rol IAM independiente.
+El frontend React llama a API Gateway HTTP API. Para las rutas de la aplicación, API Gateway valida el JWT de Cognito y cada Lambda obtiene el identificador del usuario desde el claim validado `sub`. La interfaz no puede elegir otra cuenta.
 
-## Funciones y rutas
+## Funciones
 
-| Carpeta fuente | Lambda desplegada | Rutas | Tabla(s) |
+| Carpeta fuente | Lambda | Rutas | Recursos de datos |
 |---|---|---|---|
-| `src/transactions/handler.py` | `Proyectoinfrainicial-DemoFunction` | `GET/POST /transactions`; `POST /receipts/upload-url`; `GET /receipts/{receiptId}` | `TransactionsTable` y bucket privado de tickets |
-| `src/budgets/handler.py` | `Proyectoinfrainicial-BudgetsFunction` | `GET/POST /budgets` | `BudgetsTable` |
-| `src/cards/handler.py` | `Proyectoinfrainicial-CardsFunction` | `GET/POST /cards` | `CardsTable` |
+| `src/transactions/` | `DemoFunction` | `GET/POST /transactions`; rutas `/receipts/*`; rutas autenticadas `/telegram/*` | `TransactionsTable`, `TelegramImportsTable` y bucket privado de documentos |
+| `src/cards/` | `CardsFunction` | `GET/POST /cards` | `CardsTable` |
+| `src/budgets/` | `BudgetsFunction` | `GET/POST /budgets` | `BudgetsTable` |
+| `src/telegram/` | `TelegramWebhookFunction` | `POST /telegram/webhook` | `TelegramImportsTable`, prefijo `telegram-inbox/` y SSM |
 
-Las tres funciones usan Python 3.12 y el handler `handler.handler`. Sus carpetas contienen `handler.py`; `DemoFunction` también empaqueta `receipt_service.py` en la raíz del ZIP. La función tiene timeout de 30 segundos en AWS. El OCR corre en el navegador; el backend no envía imágenes a Textract ni a otro servicio de OCR.
+Las funciones usan Python 3.12 y el handler `handler.handler`. El webhook de Telegram es la única ruta pública. Comprueba el encabezado secreto de Telegram; los otros endpoints de Telegram requieren JWT Cognito. El rol del webhook está separado y limitado a la bandeja, tabla y parámetros SSM necesarios.
 
-## Tablas
+## Comprobantes
 
-| Tabla | Clave de partición | Clave de ordenación | Capacidad |
-|---|---|---|---|
-| `Proyectoinfrainicial-TransactionsTable-1ODW83QPL6141` | `userId` | `transactionId` | `PAY_PER_REQUEST` |
-| `Proyectoinfrainicial-BudgetsTable-7V3OBYTQDKGO` | `userId` | `budgetKey` (`YYYY-MM#categoría`) | `PAY_PER_REQUEST` |
-| `Proyectoinfrainicial-CardsTable` | `userId` | `cardId` | `PAY_PER_REQUEST` |
+`receipt_service.py` emite cargas prefirmadas de cinco minutos, limitadas a JPG, PNG y PDF de 10 MB o menos. Los adjuntos comienzan en `pending-attachments/{userId}/`. Al guardar el movimiento, Lambda los valida, registra el movimiento y pasa el archivo a `receipts/{userId}/` o `income-documents/{userId}/`. Si la copia falla, elimina el movimiento recién creado y conserva el archivo pendiente para volver a intentarlo. Los adjuntos asociados permanecen hasta que el usuario los quite.
 
-El grupo de logs de cada función tiene retención de siete días. La plantilla administra tres tablas, tres funciones, sus roles/permisos, API Gateway, Cognito y el bucket privado de tickets. `GoalsTable` permanece fuera de CloudFormation y la aplicación no la usa.
+La app lee tickets de gasto con OCR local; el backend no llama a Textract ni procesa PDFs de nómina. Las cargas no asociadas expiran a los 30 días. Las URLs para abrir o descargar el documento duran cinco minutos y se firman únicamente después de comprobar la identidad y el prefijo del usuario.
 
-## Empaquetar las Lambdas
+## Telegram
 
-Los archivos `src/*/handler.py` son las fuentes editables. La propiedad `Code` de cada Lambda apunta a su carpeta local y requiere empaquetarse antes de usar CloudFormation. Desde la raíz del repositorio, con AWS CLI autenticado y un bucket privado existente en `us-east-1`:
+`src/telegram/handler.py` procesa mensajes en chats privados vinculados mediante un código aleatorio de un solo uso. El webhook descarga un archivo JPG, PNG o PDF de hasta 10 MB y lo guarda cifrado en `telegram-inbox/{userId}/`. La app lo descarga para OCR local y el usuario confirma los datos antes de guardarlos como gasto. Los tickets pendientes expiran a los 30 días. El token del bot y el secreto del webhook se leen desde Parameter Store SecureString; nunca se incluyen en el código fuente ni en logs.
 
-```powershell
-$bucketArtefactos = "NOMBRE_DE_BUCKET_PRIVADO_EN_US_EAST_1"
-aws cloudformation package --template-file Proyecto_Infra/template.yaml --s3-bucket $bucketArtefactos --s3-prefix finanzas-claras/lambda --output-template-file Proyecto_Infra/template.packaged.yaml --region us-east-1
-```
+Para activar el bot hace falta un token de BotFather y el nombre público del bot. Sigue [`../Proyecto_Infra/telegram-import.md`](../Proyecto_Infra/telegram-import.md). La cuenta AWS debe tener una sesión válida para desplegar y registrar el webhook.
 
-El comando sube los paquetes ZIP y crea `Proyecto_Infra/template.packaged.yaml` con sus ubicaciones S3. Carga esa plantilla empaquetada en CloudFormation; no cargues la plantilla fuente sin empaquetar.
+## Recursos persistentes y costos
 
-## Despliegue
+DynamoDB está configurado bajo demanda. La tabla Telegram también usa bajo demanda y TTL para códigos, deduplicación y tickets temporales. Los archivos asociados a movimientos no expiran automáticamente. S3, API Gateway, Lambda, CloudWatch y CloudFront pueden generar cargos según el uso; la implementación evita Textract y Bedrock para no cobrar por cada lectura de ticket.
 
-Consulta el procedimiento completo en [`../Proyecto_Infra/README.md`](../Proyecto_Infra/README.md). En AWS Console se usa CloudFormation, se revisa el change set y se ejecuta solo si los cambios son los esperados. La plantilla requiere `CAPABILITY_NAMED_IAM`.
-
-## Seguridad
-
-- Las ocho rutas desplegadas requieren JWT del User Pool Cognito. Las dos rutas de tickets requieren `AuthorizationType=JWT`.
-- El `userId` se obtiene de `requestContext.authorizer.jwt.claims.sub`, no del cuerpo de la solicitud.
-- Cada función tiene un rol IAM propio. `DemoFunction` recibe permisos para movimientos y objetos bajo `receipts/*`; no requiere permiso de Textract.
-- Las tarjetas solo guardan nombre, emisor, límite, saldo y días de corte/pago. No se guardan PAN ni CVV.
-- Los tickets JPG, PNG o PDF de una página se suben al bucket privado con una carga prefirmada que caduca en cinco minutos y limita el archivo a 10 MB. S3 elimina el contenido a los 30 días. Las fotos se leen en el dispositivo con Tesseract.js; los PDF se adjuntan y se capturan manualmente. Las sugerencias son editables y no se guardan hasta que la persona confirma el movimiento.
-- Nunca añadas access keys, claves secretas, contraseñas o JWT al frontend ni al repositorio.
-
-El flujo de tickets, su privacidad y sus límites están en [`../Proyecto_Infra/receipt-import.md`](../Proyecto_Infra/receipt-import.md).
+`GoalsTable` se conserva fuera de CloudFormation. La plantilla no reemplaza tablas, Cognito o bucket de adjuntos de forma intencional; revisa el change set antes de desplegar.
 
 ## Pruebas locales
 
-Desde la raíz del repositorio, instala las dependencias de desarrollo y ejecuta las pruebas del flujo de tickets:
+Desde la raíz del repositorio:
 
 ```powershell
 python -m pip install -r backend/requirements-dev.txt
 python -m unittest discover -s backend/tests -v
-python -m compileall -q backend/src/transactions backend/tests
+python -m compileall -q backend/src backend/tests
 cfn-lint --non-zero-exit-code error Proyecto_Infra/template.yaml
 ```
 
-`cfn-lint` puede mostrar advertencias por el empaquetado local de Lambdas y la política existente del grupo de logs; no son errores de validación de la plantilla. Las pruebas unitarias simulan S3, DynamoDB y la solicitud autenticada; no sustituyen una prueba real en AWS.
+Para verificar el frontend:
 
-Durante `npm run dev`, Vite envía `/api` mediante un proxy al `VITE_API_BASE_URL` configurado localmente, evitando que el navegador bloquee las solicitudes por el origen `localhost`. El proxy no crea rutas en AWS; si falta una ruta, la API seguirá respondiendo 404.
+```powershell
+Set-Location frontend
+npm ci
+npm test
+npm run lint
+npm run build
+```
+
+Estas pruebas locales no sustituyen despliegue y pruebas reales con Cognito, S3 y un bot de Telegram.

@@ -1,4 +1,5 @@
 import importlib
+import importlib.util
 import json
 import os
 import sys
@@ -15,10 +16,15 @@ os.environ.setdefault("AWS_SECRET_ACCESS_KEY", "test-secret-key")
 os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
 os.environ.setdefault("RECEIPTS_BUCKET_NAME", "test-receipts-bucket")
 os.environ.setdefault("TABLE_NAME", "test-transactions-table")
+os.environ.setdefault("TELEGRAM_TABLE_NAME", "test-telegram-table")
 
 import receipt_service
 
 handler_module = importlib.import_module("handler")
+TELEGRAM_SOURCE_DIR = Path(__file__).resolve().parents[1] / "src" / "telegram" / "handler.py"
+telegram_spec = importlib.util.spec_from_file_location("telegram_webhook_handler", TELEGRAM_SOURCE_DIR)
+telegram_module = importlib.util.module_from_spec(telegram_spec)
+telegram_spec.loader.exec_module(telegram_module)
 
 
 def api_event(route_key, method, body=None, user_id="user-test-1", path_parameters=None):
@@ -42,19 +48,19 @@ class ReceiptServiceTests(unittest.TestCase):
         self.assertEqual(result["uploadUrl"], signed_post["url"])
         self.assertEqual(result["expiresInSeconds"], 300)
         args = create_post.call_args.kwargs
-        self.assertTrue(args["Key"].startswith("receipts/user-42/"))
+        self.assertTrue(args["Key"].startswith("pending-attachments/user-42/"))
         self.assertIn(["content-length-range", 1, 10 * 1024 * 1024], args["Conditions"])
 
     def test_read_url_checks_receipt_under_authenticated_user_prefix(self):
         receipt_id = str(uuid4())
-        with patch.object(receipt_service, "head_receipt", return_value=("receipts/user-42/id", {})) as head, patch.object(
+        with patch.object(receipt_service, "find_attachment", return_value=("receipts/user-42/id", {}, "expense")) as find, patch.object(
             receipt_service.s3, "generate_presigned_url", return_value="https://s3.example/read"
         ) as sign_url:
             result = receipt_service.get_receipt_url("user-42", receipt_id)
 
         self.assertEqual(result["url"], "https://s3.example/read")
         self.assertEqual(result["expiresInSeconds"], 300)
-        head.assert_called_once_with("user-42", receipt_id)
+        find.assert_called_once_with("user-42", receipt_id, None)
         self.assertEqual(sign_url.call_args.args[0], "get_object")
 
     def test_receipt_outside_user_prefix_returns_not_found(self):
@@ -68,6 +74,29 @@ class ReceiptServiceTests(unittest.TestCase):
                 receipt_service.get_receipt_url("another-user", receipt_id)
 
         self.assertEqual(error.exception.status_code, 404)
+
+    def test_promote_moves_pending_upload_to_expense_prefix(self):
+        receipt_id = str(uuid4())
+        metadata = {"ContentType": "application/pdf", "ContentLength": 1200}
+        with patch.object(
+            receipt_service,
+            "find_attachment",
+            side_effect=[
+                receipt_service.ReceiptServiceError(404, "missing"),
+                (f"pending-attachments/user-42/{receipt_id}", metadata, None),
+            ],
+        ), patch.object(receipt_service.s3, "copy_object") as copy, patch.object(
+            receipt_service.s3, "delete_object"
+        ) as delete:
+            result = receipt_service.promote_attachment("user-42", receipt_id, "income")
+
+        self.assertEqual(result[0], f"income-documents/user-42/{receipt_id}")
+        self.assertEqual(result[2], "income")
+        copy.assert_called_once()
+        delete.assert_called_once_with(
+            Bucket=receipt_service.BUCKET_NAME,
+            Key=f"pending-attachments/user-42/{receipt_id}",
+        )
 
     def test_rejects_unsupported_upload_type(self):
         with self.assertRaises(receipt_service.ReceiptServiceError) as error:
@@ -88,8 +117,10 @@ class ReceiptApiFlowTests(unittest.TestCase):
     def test_upload_and_save_receipt_on_expense(self):
         receipt_id = str(uuid4())
         with patch.object(handler_module, "create_upload", return_value={"receiptId": receipt_id, "uploadUrl": "https://s3.example/upload"}), patch.object(
-            handler_module, "ensure_receipt_exists"
-        ) as check_owner:
+            handler_module, "find_attachment", return_value=("pending-attachments/user-test-1/id", {}, None)
+        ) as check_owner, patch.object(
+            handler_module, "promote_attachment", return_value=("receipts/user-test-1/id", {}, "expense")
+        ) as promote:
             upload = handler_module.handler(api_event("POST /receipts/upload-url", "POST", {"contentType": "image/jpeg"}), None)
             saved = handler_module.handler(api_event(
                 "POST /transactions",
@@ -101,12 +132,108 @@ class ReceiptApiFlowTests(unittest.TestCase):
         self.assertEqual(saved["statusCode"], 201)
         self.assertEqual(self.table.put_item.call_args.kwargs["Item"]["receiptId"], receipt_id)
         self.assertEqual(str(self.table.put_item.call_args.kwargs["Item"]["tax"]), "23.76")
-        check_owner.assert_called_once_with("user-test-1", receipt_id)
+        check_owner.assert_called_once_with("user-test-1", receipt_id, include_pending=True)
+        promote.assert_called_once_with("user-test-1", receipt_id, "expense")
 
     def test_receipt_routes_require_a_validated_cognito_user(self):
         event = api_event("POST /receipts/upload-url", "POST", {"contentType": "image/jpeg"}, user_id="")
         result = handler_module.handler(event, None)
         self.assertEqual(result["statusCode"], 401)
+
+    def test_income_saves_and_promotes_its_own_document(self):
+        receipt_id = str(uuid4())
+        with patch.object(
+            handler_module,
+            "find_attachment",
+            return_value=("pending-attachments/user-test-1/id", {}, None),
+        ), patch.object(
+            handler_module,
+            "promote_attachment",
+            return_value=("income-documents/user-test-1/id", {}, "income"),
+        ) as promote:
+            saved = handler_module.handler(api_event(
+                "POST /transactions",
+                "POST",
+                {
+                    "type": "income",
+                    "amount": "18000.00",
+                    "category": "nomina",
+                    "date": "2026-11-30",
+                    "paymentMethod": "transfer",
+                    "receiptId": receipt_id,
+                    "receiptFileName": "nomina.pdf",
+                },
+            ), None)
+
+        self.assertEqual(saved["statusCode"], 201)
+        item = self.table.put_item.call_args.kwargs["Item"]
+        self.assertEqual(item["type"], "income")
+        self.assertEqual(item["receiptType"], "income")
+        self.assertEqual(item["receiptFileName"], "nomina.pdf")
+        promote.assert_called_once_with("user-test-1", receipt_id, "income")
+
+    def test_failed_attachment_promotion_rolls_back_new_transaction(self):
+        receipt_id = str(uuid4())
+        with self.assertLogs(handler_module.logger, level="ERROR"), patch.object(
+            handler_module,
+            "find_attachment",
+            return_value=("pending-attachments/user-test-1/id", {}, None),
+        ), patch.object(
+            handler_module,
+            "promote_attachment",
+            side_effect=RuntimeError("copy failed"),
+        ):
+            saved = handler_module.handler(api_event(
+                "POST /transactions",
+                "POST",
+                {
+                    "amount": "500.00",
+                    "category": "comida",
+                    "receiptId": receipt_id,
+                },
+            ), None)
+
+        self.assertEqual(saved["statusCode"], 500)
+        self.table.delete_item.assert_called_once()
+
+    def test_cannot_reuse_an_already_attached_file(self):
+        receipt_id = str(uuid4())
+        with patch.object(
+            handler_module,
+            "find_attachment",
+            return_value=(f"receipts/user-test-1/{receipt_id}", {}, "expense"),
+        ):
+            saved = handler_module.handler(api_event(
+                "POST /transactions",
+                "POST",
+                {"amount": "500.00", "category": "comida", "receiptId": receipt_id},
+            ), None)
+
+        self.assertEqual(saved["statusCode"], 409)
+        self.table.put_item.assert_not_called()
+
+
+class TelegramLinkTests(unittest.TestCase):
+    def test_link_code_is_consumed_atomically_with_telegram_link(self):
+        code = "A" * 32
+        telegram_module.table = MagicMock()
+        telegram_module.table.get_item.side_effect = [
+            {"Item": {"userId": "cognito-user-1", "expiresAt": 4_000_000_000}},
+            {},
+            {},
+        ]
+        telegram_module.dynamodb = MagicMock()
+        telegram_module.dynamodb.meta.client.transact_write_items.return_value = {}
+
+        with patch.object(telegram_module, "_private_message", return_value=True):
+            telegram_module._link_telegram_account("chat-1", "telegram-user-1", code, "test-token")
+
+        transaction = telegram_module.dynamodb.meta.client.transact_write_items.call_args.kwargs["TransactItems"]
+        self.assertEqual(len(transaction), 3)
+        self.assertIn("ConditionExpression", transaction[0]["Delete"])
+        self.assertEqual(transaction[1]["Put"]["Item"]["userId"], {"S": "cognito-user-1"})
+        self.assertEqual(transaction[2]["Put"]["Item"]["pk"], {"S": "USER#cognito-user-1"})
+        self.assertNotIn(code, transaction[0]["Delete"]["Key"]["pk"]["S"])
 
 
 if __name__ == "__main__":

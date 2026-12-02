@@ -56,10 +56,10 @@ export function createTransaction(transaction) {
   })
 }
 
-export function createReceiptUpload(file) {
+export function createReceiptUpload(file, type = 'expense') {
   return apiRequest('/receipts/upload-url', {
     method: 'POST',
-    body: JSON.stringify({ contentType: file.type }),
+    body: JSON.stringify({ contentType: file.type, fileName: file.name, type }),
   })
 }
 
@@ -81,8 +81,37 @@ export async function uploadReceiptFile(file, upload) {
   }
 }
 
-export function getReceiptUrl(receiptId) {
-  return apiRequest(`/receipts/${encodeURIComponent(receiptId)}`)
+export function getReceiptUrl(receiptId, { download = false, fileName = 'comprobante', type = '' } = {}) {
+  const query = new URLSearchParams({ fileName })
+  if (download) query.set('download', 'true')
+  if (type) query.set('type', type)
+  return apiRequest(`/receipts/${encodeURIComponent(receiptId)}?${query.toString()}`)
+}
+
+export function deleteReceipt(receiptId, type = '') {
+  const query = type ? `?type=${encodeURIComponent(type)}` : ''
+  return apiRequest(`/receipts/${encodeURIComponent(receiptId)}${query}`, { method: 'DELETE' })
+}
+
+export function createTelegramLinkCode() {
+  return apiRequest('/telegram/link-code', { method: 'POST', body: JSON.stringify({}) })
+}
+
+export function getTelegramStatus() {
+  return apiRequest('/telegram/status')
+}
+
+export async function listTelegramImports() {
+  const result = await apiRequest('/telegram/imports')
+  return Array.isArray(result.imports) ? result.imports : []
+}
+
+export function deleteTelegramImport(importId) {
+  return apiRequest(`/telegram/imports/${encodeURIComponent(importId)}`, { method: 'DELETE' })
+}
+
+export function unlinkTelegramAccount() {
+  return apiRequest('/telegram/link', { method: 'DELETE' })
 }
 
 export async function listBudgets(month) {

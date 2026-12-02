@@ -1,77 +1,78 @@
 # Finanzas Claras — infraestructura AWS
 
-## Estado actual
+## Cambios de esta entrega
 
-Verificado y publicado el **1 de diciembre de 2026** (hora de Cancún):
+La plantilla añade soporte para comprobantes privados y persistentes de gastos e ingresos, además de una bandeja opcional de tickets desde Telegram. Estos cambios **aún no están desplegados**: la sesión AWS CLI del entorno caducó y no se actualizó la pila. El frontend requiere publicación aparte en S3/CloudFront. No se ha comprobado el flujo completo con una cuenta Cognito real ni con un bot real.
 
-- CloudFormation: pila `Proyectoinfrainicial` en `UPDATE_COMPLETE`, con 37 recursos.
-- API Gateway: ocho rutas activas, todas protegidas por el JWT de Cognito.
-- Backend: tres funciones Lambda (Python 3.12) y tres tablas DynamoDB existentes.
-- Sitio React: publicado con S3 y CloudFront en [Finanzas Claras](https://d32bc7tq7qvtgu.cloudfront.net).
-- Tickets: bucket S3 privado con cifrado y eliminación automática a los 30 días.
-- OCR: Tesseract.js lee fotos JPG/PNG en el navegador. **Textract ya no forma parte del flujo.**
+La plantilla vigente es `template.yaml`; contiene el backend, Cognito y la infraestructura de Telegram. El hosting de React en S3/CloudFront se gestiona por separado. El scaffold de CDK en `cdk/` no se despliega.
 
-La última actualización quitó de CloudFormation la ruta `/receipts/analyze`, su salida y el permiso `textract:AnalyzeExpense`. No se cambiaron ni reemplazaron tablas, cuentas Cognito ni datos de usuarios. El bucket del sitio y CloudFront se publican fuera de la pila.
+## Flujo y servicios
 
-## Recorrido de una foto
+- S3 guarda comprobantes en un bucket privado, cifrado y con bloqueo de acceso público.
+- Los gastos y nóminas admiten JPG, PNG y PDF de hasta 10 MB. La foto de gasto se lee con Tesseract.js en el navegador; los datos deben revisarse. La nómina se captura manualmente.
+- Lambda mueve el archivo de una zona temporal al prefijo privado de la cuenta cuando se guarda el movimiento. Los adjuntos asociados permanecen hasta que el usuario los quite. Las cargas abandonadas y la bandeja de Telegram vencen en 30 días.
+- API Gateway valida el JWT de Cognito para operaciones de usuario. Lambda deriva el usuario del claim `sub`; nunca se acepta un usuario arbitrario desde la solicitud.
+- Telegram usa un webhook público con secreto, bot token en SSM SecureString y chats privados previamente vinculados. Los archivos pasan por Telegram, quedan en una bandeja temporal y se revisan dentro de la app antes de registrar el gasto.
+- El webhook tiene un objetivo de throttling de 5 solicitudes por segundo y ráfaga de 10. API Gateway lo aplica como mejor esfuerzo, no como límite de gasto garantizado.
+- No se usa Textract ni Bedrock. Esta elección evita cobro por documento y evita depender de la suscripción de Textract que falló antes.
 
-1. La persona inicia sesión. Cognito entrega los tokens que el frontend presenta a API Gateway.
-2. Al elegir o tomar una foto, Tesseract.js procesa la imagen localmente en el navegador y sugiere comercio, total, impuesto y fecha.
-3. La persona revisa y corrige los campos; la aplicación no guarda nada sin que confirme el gasto.
-4. API Gateway entrega una URL temporal de carga. El navegador adjunta el archivo directamente al bucket S3 privado.
-5. Lambda guarda el movimiento y el identificador del ticket en DynamoDB. El archivo permanece en S3.
-6. Al abrir un ticket, Lambda comprueba que pertenezca al usuario y entrega una URL temporal de lectura.
+## Rutas declaradas
 
-El PDF se puede adjuntar, pero Tesseract.js no lo lee directamente; sus datos se capturan manualmente. Si la lectura falla o el importe no es claro, la persona puede completar los campos a mano. El OCR es una sugerencia, no una validación contable.
+Rutas autenticadas de usuario:
 
-Los archivos del worker, WebAssembly y modelo de español se sirven desde el mismo sitio y se descargan en la primera lectura (aprox. 5 MB). La foto no se manda a un proveedor de OCR. No hay costo de OCR por ticket ni hace falta actualizar el plan de AWS. El alojamiento, las solicitudes API y el almacenamiento de tickets siguen usando AWS y pueden generar cargos si se superan créditos o cuotas gratuitas; no se promete uso ilimitado sin costo.
-
-## Servicios
-
-| Servicio | Función en el proyecto |
-|---|---|
-| S3 + CloudFront | S3 guarda los archivos del sitio; CloudFront los entrega al navegador. |
-| Cognito | Registro, confirmación del correo e inicio de sesión de los usuarios. |
-| API Gateway HTTP API | Recibe las solicitudes y valida el token de Cognito antes de dirigirlas. |
-| Lambda | Procesa movimientos, tarjetas, presupuestos y la emisión de URLs temporales para tickets. |
-| DynamoDB | Guarda movimientos, tarjetas y presupuestos en tablas separadas. |
-| S3 privado | Conserva los tickets adjuntos con acceso limitado al propietario. |
-| IAM | Da a cada Lambda solo los permisos que requiere para sus datos y logs. |
-| CloudWatch Logs | Conserva los registros técnicos de ejecución por siete días. |
-| CloudFormation | Describe y actualiza la infraestructura del backend y Cognito. |
-
-El diagrama editable está en [architecture.mmd](architecture.mmd). El proyecto no incluye actualmente metas, reportes ni avisos automáticos. El scaffold de CDK en [cdk/README.md](cdk/README.md) no está desplegado; la pila activa se administra con `template.yaml`.
-
-## Rutas activas
-
-Todas las rutas requieren un JWT de Cognito.
-
-| Método y ruta | Lambda | Uso |
+| Método y ruta | Función | Uso |
 |---|---|---|
-| `GET /transactions` | `DemoFunction` | Consulta movimientos propios. |
-| `POST /transactions` | `DemoFunction` | Guarda ingreso o gasto y, si se adjuntó, el identificador del ticket. |
-| `GET /budgets` | `BudgetsFunction` | Consulta presupuestos propios. |
-| `POST /budgets` | `BudgetsFunction` | Crea o actualiza un presupuesto. |
-| `GET /cards` | `CardsFunction` | Consulta tarjetas propias. |
-| `POST /cards` | `CardsFunction` | Crea o actualiza una tarjeta manual. |
-| `POST /receipts/upload-url` | `DemoFunction` | Solicita una URL temporal para cargar un ticket. |
-| `GET /receipts/{receiptId}` | `DemoFunction` | Solicita una URL temporal de lectura para el ticket propio. |
+| `GET /transactions` | DemoFunction | Consultar movimientos propios. |
+| `POST /transactions` | DemoFunction | Crear un gasto o ingreso. |
+| `POST /receipts/upload-url` | DemoFunction | Solicitar carga temporal de un comprobante. |
+| `GET /receipts/{receiptId}` | DemoFunction | Solicitar lectura/descarga temporal del comprobante propio. |
+| `DELETE /receipts/{receiptId}` | DemoFunction | Quitar el archivo sin borrar el movimiento. |
+| `GET /cards`, `POST /cards` | CardsFunction | Consultar y guardar tarjetas manuales. |
+| `GET /budgets`, `POST /budgets` | BudgetsFunction | Consultar y guardar presupuestos. |
+| `GET /telegram/status` | DemoFunction | Consultar si hay vínculo. |
+| `POST /telegram/link-code` | DemoFunction | Crear código de vínculo de un solo uso. |
+| `GET /telegram/imports` | DemoFunction | Ver tickets pendientes de esa cuenta. |
+| `DELETE /telegram/imports/{importId}` | DemoFunction | Eliminar una copia pendiente. |
+| `DELETE /telegram/link` | DemoFunction | Desvincular la cuenta de Telegram. |
 
-Sitio: [Finanzas Claras](https://d32bc7tq7qvtgu.cloudfront.net)
+Webhook público con validación propia:
 
-API: `https://3wsywaa6oh.execute-api.us-east-1.amazonaws.com`
+| Método y ruta | Función | Protección |
+|---|---|---|
+| `POST /telegram/webhook` | TelegramWebhookFunction | Verifica `X-Telegram-Bot-Api-Secret-Token` contra SSM SecureString. |
 
-## Verificación y límites
+## Preparar y desplegar
 
-- Frontend: siete pruebas de parser, `npm run lint` y `npm run build` pasaron.
-- Backend: seis pruebas, `compileall` y pruebas de carga, autorización por propietario y asociación del ticket pasaron.
-- Plantilla: `cfn-lint --non-zero-exit-code error` salió correctamente; conserva tres avisos `W3002` porque el código Lambda local se empaqueta con `cloudformation package`.
-- Publicación HTTPS: el sitio, la ruta de movimientos y los recursos OCR (worker, WebAssembly y modelo español) respondieron HTTP 200.
-- API sin token: `POST /receipts/upload-url` respondió HTTP 401, como corresponde a una ruta protegida.
-- CORS del bucket de tickets permite el origen del sitio publicado y `http://127.0.0.1:5173` para pruebas locales. El bucket sigue siendo privado; CORS no concede permisos de lectura ni de carga por sí solo.
-- No se probó en esta revisión una sesión Cognito real, guardar un movimiento desde una cuenta real ni compartir desde un teléfono. Se necesita iniciar sesión con una cuenta de prueba para confirmar ese tramo de navegador. Web Share Target depende de que el navegador y sistema lo soporten y de instalar la PWA.
-- No hay alertas de AWS Budgets configuradas; Billing, créditos y costos deben revisarse por separado.
+1. Autentica AWS CLI y confirma la identidad y región `us-east-1`.
+2. Usa un bucket privado existente para empaquetar funciones. Desde la raíz del repositorio:
 
-## Antecedente de Textract
+```powershell
+$artifactBucket = "BUCKET_PRIVADO_DE_ARTEFACTOS"
+aws cloudformation package --template-file Proyecto_Infra/template.yaml --s3-bucket $artifactBucket --s3-prefix finanzas-claras/lambda --output-template-file Proyecto_Infra/template.packaged.yaml --region us-east-1
+```
 
-Una prueba previa de Textract devolvió `SubscriptionRequiredException` y no generó un borrador. Por la restricción de plan gratuito, se retiraron esa integración y su permiso IAM; no se volvió a llamar al servicio. El detalle histórico se conserva en [evidence/16-receipts-deployment-2026-12-01.md](evidence/16-receipts-deployment-2026-12-01.md), separado del estado actual.
+3. Revisa la plantilla empaquetada y el change set. Despliega únicamente si los cambios son esperados y se conserva `CAPABILITY_NAMED_IAM`.
+4. Publica el frontend actualizado en el bucket del sitio e invalida `/*` en CloudFront.
+5. Para activar Telegram, configura `TelegramBotUsername`, crea el bot en BotFather, y guarda el token y un secreto aleatorio en los parámetros SSM SecureString indicados en [`telegram-import.md`](telegram-import.md). Ejecuta `scripts/register-telegram-webhook.ps1` después del despliegue.
+
+No se requieren permisos para Textract. No compartas por chat los secretos del bot; ingrésalos en SSM Parameter Store. No incluyas secretos en commit ni en el frontend.
+
+## Pruebas
+
+```powershell
+python -m pip install -r backend/requirements-dev.txt
+python -m unittest discover -s backend/tests -v
+python -m compileall -q backend/src backend/tests
+cfn-lint --non-zero-exit-code error Proyecto_Infra/template.yaml
+Set-Location frontend
+npm ci
+npm test
+npm run lint
+npm run build
+```
+
+Las pruebas locales no validan permisos efectivos ni conectividad real con AWS. Para completar la verificación de punta a punta se necesita desplegar la pila, publicar el frontend y probar una cuenta de Cognito. La ruta de Telegram requiere además un bot configurado.
+
+## Datos existentes y costos
+
+`TransactionsTable`, `CardsTable`, `BudgetsTable`, Cognito y el bucket de adjuntos son recursos persistentes; revisa el change set para confirmar que no se reemplazan. `GoalsTable` se conserva fuera de CloudFormation. DynamoDB usa `PAY_PER_REQUEST`; Lambda, API Gateway, S3, CloudWatch y CloudFront dependen del uso y pueden generar cargos. No se promete que la cuenta sea ilimitadamente gratuita. Los archivos ligados al movimiento pueden acumular almacenamiento hasta que el usuario los elimine.

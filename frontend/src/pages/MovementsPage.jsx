@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  createTelegramLinkCode,
   createReceiptUpload,
   createTransaction,
+  deleteReceipt,
+  deleteTelegramImport,
   getReceiptUrl,
+  getTelegramStatus,
+  listTelegramImports,
+  unlinkTelegramAccount,
   uploadReceiptFile,
 } from '../services/api.js'
 import { useTransactions } from '../hooks/useTransactions.js'
@@ -13,6 +19,7 @@ const money = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN
 const now = new Date()
 const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 const categories = ['Comida', 'Vivienda', 'Transporte', 'Servicios', 'Salud', 'Escuela', 'Ropa', 'Entretenimiento', 'Ahorro', 'Otros']
+const incomeCategories = ['Nómina', 'Trabajo independiente', 'Inversiones', 'Apoyo', 'Otros ingresos']
 const receiptTypes = new Set(['image/jpeg', 'image/png', 'application/pdf'])
 
 function normalizeReceiptFile(file) {
@@ -44,77 +51,101 @@ export default function MovementsPage() {
   const [notice, setNotice] = useState('')
   const [saving, setSaving] = useState(false)
   const [receiptId, setReceiptId] = useState('')
+  const [receiptFileName, setReceiptFileName] = useState('')
   const [receiptBusy, setReceiptBusy] = useState(false)
   const [receiptProgress, setReceiptProgress] = useState(0)
   const [receiptError, setReceiptError] = useState(initialReceiptError)
   const [receiptMessage, setReceiptMessage] = useState('')
-  const [receiptUrls, setReceiptUrls] = useState({})
+  const [telegramImports, setTelegramImports] = useState([])
+  const [telegramStatus, setTelegramStatus] = useState({ connected: false, configured: false })
+  const [telegramCode, setTelegramCode] = useState('')
+  const [telegramBusy, setTelegramBusy] = useState(false)
+  const [telegramMessage, setTelegramMessage] = useState('')
+  const [telegramImportId, setTelegramImportId] = useState('')
   const cameraInput = useRef(null)
   const fileInput = useRef(null)
   const sharedReceiptHandled = useRef(false)
   const ordered = [...transactions].sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || '').localeCompare(a.createdAt || ''))
+  const visibleCategories = form.type === 'income' ? incomeCategories : categories
 
   function update(field, value) {
-    setForm((current) => ({ ...current, [field]: value }))
-    if (field === 'type' && value === 'income' && receiptId) {
-      setReceiptId('')
-      setForm((current) => ({ ...current, tax: '' }))
-      setReceiptMessage('El ticket no se asociará al ingreso.')
-    }
+    setForm((current) => {
+      if (field !== 'type') return { ...current, [field]: value }
+      const options = value === 'income' ? incomeCategories : categories
+      const categoryStillValid = options.some((category) => category.toLowerCase() === current.category)
+      return {
+        ...current,
+        type: value,
+        category: categoryStillValid ? current.category : (value === 'income' ? 'nómina' : 'comida'),
+        paymentMethod: value === 'income' && current.paymentMethod !== 'transfer' ? 'transfer' : current.paymentMethod,
+      }
+    })
   }
 
-  const processReceiptFile = useCallback(async (file) => {
+  const processReceiptFile = useCallback(async (file, documentType = form.type) => {
     setReceiptError('')
     setReceiptMessage('')
     setReceiptId('')
-    setForm((current) => ({ ...current, tax: '' }))
+    setReceiptFileName('')
+    setTelegramImportId('')
     const receiptFile = normalizeReceiptFile(file)
     if (!receiptFile) {
-      setReceiptError('Elige una foto JPG o PNG, o un PDF de una página.')
-      return
+      setReceiptError('Elige una foto JPG o PNG, o un archivo PDF.')
+      return false
     }
     if (receiptFile.size < 1 || receiptFile.size > 10 * 1024 * 1024) {
       setReceiptError('El archivo debe pesar 10 MB o menos.')
-      return
+      return false
     }
 
     setReceiptBusy(true)
     setReceiptProgress(0)
     let draft = null
     let readError = ''
+    let uploaded = false
     try {
-      const isPdf = receiptFile.type === 'application/pdf'
-      setReceiptMessage(isPdf ? 'Leyendo el PDF en este dispositivo…' : 'Leyendo la foto en este dispositivo…')
-      try {
-        draft = await readReceiptFile(receiptFile, setReceiptProgress)
-      } catch (requestError) {
-        readError = requestError.message || `No pude leer el texto del ${isPdf ? 'PDF' : 'ticket'}.`
+      if (documentType === 'expense') {
+        const isPdf = receiptFile.type === 'application/pdf'
+        setReceiptMessage(isPdf ? 'Leyendo el PDF en este dispositivo…' : 'Leyendo la foto en este dispositivo…')
+        try {
+          draft = await readReceiptFile(receiptFile, setReceiptProgress)
+        } catch (requestError) {
+          readError = requestError.message || `No pude leer el texto del ${isPdf ? 'PDF' : 'ticket'}.`
+        }
+      } else {
+        setReceiptMessage('Guardando el comprobante de ingreso en tu espacio privado…')
       }
 
-      setReceiptMessage('Guardando el ticket en tu espacio privado…')
-      let uploaded = false
+      setReceiptMessage(documentType === 'income' ? 'Guardando el comprobante en tu espacio privado…' : 'Guardando el ticket en tu espacio privado…')
       try {
-        const upload = await createReceiptUpload(receiptFile)
+        const upload = await createReceiptUpload(receiptFile, documentType)
         await uploadReceiptFile(receiptFile, upload)
         setReceiptId(upload.receiptId)
+        setReceiptFileName(upload.fileName || receiptFile.name)
         uploaded = true
       } catch (uploadError) {
-        setReceiptError(`${uploadError.message || 'No se pudo guardar el ticket.'}${draft?.amount ? ' La sugerencia leída sigue en el formulario; puedes guardar el gasto sin adjunto.' : ''}`)
+        setReceiptError(`${uploadError.message || 'No se pudo guardar el archivo.'}${draft?.amount ? ' La sugerencia leída sigue en el formulario; puedes guardar el gasto sin adjunto.' : ''}`)
       }
 
-      setForm((current) => ({
-        ...current,
-        type: 'expense',
-        status: 'actual',
-        amount: draft?.currency && draft.currency !== 'MXN' ? '' : (draft?.amount || ''),
-        tax: draft?.currency && draft.currency !== 'MXN' ? '' : (draft?.tax || ''),
-        category: draft?.category || '',
-        description: draft?.description || draft?.merchant || '',
-        date: draft?.date || '',
-        paymentMethod: draft?.paymentMethod || '',
-      }))
+      setForm((current) => documentType === 'income'
+        ? { ...current, type: 'income', status: 'actual' }
+        : {
+          ...current,
+          type: 'expense',
+          status: 'actual',
+          amount: draft?.currency && draft.currency !== 'MXN' ? '' : (draft?.amount || ''),
+          tax: draft?.currency && draft.currency !== 'MXN' ? '' : (draft?.tax || ''),
+          category: draft?.category || '',
+          description: draft?.description || draft?.merchant || '',
+          date: draft?.date || '',
+          paymentMethod: draft?.paymentMethod || '',
+        })
 
-      if (readError) {
+      if (documentType === 'income') {
+        setReceiptMessage(uploaded
+          ? 'Comprobante de ingreso adjunto. Captura el monto y la fecha de nómina; el archivo se conservará junto con el movimiento.'
+          : 'No se pudo adjuntar el comprobante de ingreso.')
+      } else if (readError) {
         setReceiptMessage(`${readError} ${uploaded ? 'El ticket quedó adjunto.' : 'No se pudo adjuntar el archivo.'}`)
       } else {
         const amountNote = draft?.amount ? ` Total sugerido: ${money.format(Number(draft.amount))}.` : ' No identifiqué el total; captura el monto manualmente.'
@@ -130,7 +161,8 @@ export default function MovementsPage() {
       setReceiptBusy(false)
       setReceiptProgress(0)
     }
-  }, [])
+    return uploaded
+  }, [form.type])
 
   useEffect(() => {
     if (sharedReceiptHandled.current) return
@@ -151,25 +183,115 @@ export default function MovementsPage() {
       .catch((requestError) => setReceiptError(requestError.message || 'No se pudo recibir el ticket compartido.'))
   }, [processReceiptFile])
 
+  useEffect(() => {
+    let active = true
+    Promise.all([getTelegramStatus(), listTelegramImports()])
+      .then(([status, imports]) => {
+        if (!active) return
+        setTelegramStatus(status)
+        setTelegramImports(imports)
+      })
+      .catch(() => {})
+    return () => { active = false }
+  }, [])
+
   function handleReceiptChange(event) {
     const file = event.target.files?.[0]
     event.target.value = ''
-    if (file) processReceiptFile(file)
+    if (file) processReceiptFile(file, form.type)
   }
 
-  async function openReceipt(id) {
+  async function openReceipt(id, { download = false, fileName = 'comprobante', type = '' } = {}) {
     const previewWindow = window.open('about:blank', '_blank')
     if (previewWindow) previewWindow.opener = null
     try {
-      const result = await getReceiptUrl(id)
-      if (previewWindow) {
+      const result = await getReceiptUrl(id, { download, fileName, type })
+      if (download) {
+        if (previewWindow) previewWindow.close()
+        const link = document.createElement('a')
+        link.href = result.url
+        link.rel = 'noreferrer'
+        link.download = fileName || 'comprobante'
+        document.body.appendChild(link)
+        link.click()
+        link.remove()
+      } else if (previewWindow) {
         previewWindow.location.replace(result.url)
       } else {
-        setReceiptUrls((current) => ({ ...current, [id]: result.url }))
+        window.location.assign(result.url)
       }
     } catch (requestError) {
       if (previewWindow) previewWindow.close()
       setReceiptError(requestError.message || 'No se pudo abrir el ticket.')
+    }
+  }
+
+  async function removeReceipt(id, type = '') {
+    if (!window.confirm('¿Quieres quitar este archivo? El movimiento se conservará.')) return
+    try {
+      await deleteReceipt(id, type)
+      if (receiptId === id) {
+        setReceiptId('')
+        setReceiptFileName('')
+        setReceiptMessage('Archivo quitado. El movimiento se guardará sin adjunto.')
+      }
+      await refresh()
+    } catch (requestError) {
+      setReceiptError(requestError.message || 'No se pudo quitar el archivo.')
+    }
+  }
+
+  async function connectTelegram() {
+    setTelegramBusy(true)
+    setTelegramMessage('')
+    try {
+      const result = await createTelegramLinkCode()
+      setTelegramCode(result.code)
+      setTelegramStatus((current) => ({ ...current, configured: Boolean(result.botUsername), botUsername: result.botUsername }))
+      setTelegramMessage(result.botUsername
+        ? `Envía /link ${result.code} al bot @${result.botUsername}. El código vence en 10 minutos.`
+        : `El código es ${result.code}. Vence en 10 minutos; falta configurar y publicar el bot para poder enviarlo.`)
+    } catch (requestError) {
+      setTelegramMessage(requestError.message || 'No se pudo generar el código de conexión.')
+    } finally {
+      setTelegramBusy(false)
+    }
+  }
+
+  async function disconnectTelegram() {
+    setTelegramBusy(true)
+    try {
+      await unlinkTelegramAccount()
+      setTelegramStatus((current) => ({ ...current, connected: false }))
+      setTelegramCode('')
+      setTelegramMessage('Cuenta de Telegram desvinculada.')
+    } catch (requestError) {
+      setTelegramMessage(requestError.message || 'No se pudo desvincular Telegram.')
+    } finally {
+      setTelegramBusy(false)
+    }
+  }
+
+  async function reviewTelegramImport(importId) {
+    setTelegramBusy(true)
+    setReceiptError('')
+    try {
+      const imports = await listTelegramImports()
+      setTelegramImports(imports)
+      const item = imports.find((entry) => entry.importId === importId)
+      if (!item) throw new Error('Ese ticket ya venció o fue importado.')
+      const response = await fetch(item.fileUrl)
+      if (!response.ok) throw new Error('No se pudo descargar el ticket privado desde S3. Actualiza el historial e inténtalo otra vez.')
+      const blob = await response.blob()
+      const file = new File([blob], item.fileName || 'ticket', { type: item.contentType || blob.type })
+      const uploaded = await processReceiptFile(file, 'expense')
+      if (!uploaded) return
+      setTelegramImportId(item.importId)
+      setTelegramMessage('Ticket leído. Revisa los datos y guarda el gasto para completar la importación.')
+    } catch (requestError) {
+      setReceiptError(requestError.message || 'No se pudo importar el ticket de Telegram.')
+    } finally {
+      setTelegramBusy(false)
     }
   }
 
@@ -194,12 +316,26 @@ export default function MovementsPage() {
         amount: amount.toFixed(2),
         ...(tax !== null ? { tax: tax.toFixed(2) } : {}),
         ...(receiptId ? { receiptId } : {}),
+        ...(receiptId && receiptFileName ? { receiptFileName } : {}),
       })
       await refresh()
-      setNotice(receiptId ? 'Gasto guardado con su ticket.' : 'Movimiento guardado y consultado desde tu cuenta.')
+      let attachmentNotice = ''
+      if (telegramImportId) {
+        try {
+          await deleteTelegramImport(telegramImportId)
+          setTelegramImports((current) => current.filter((item) => item.importId !== telegramImportId))
+        } catch {
+          attachmentNotice = ' El ticket quedó guardado; puedes quitar la copia pendiente de Telegram desde la lista.'
+        }
+      }
+      setNotice(receiptId
+        ? `${form.type === 'income' ? 'Ingreso guardado con su comprobante.' : 'Gasto guardado con su ticket.'}${attachmentNotice}`
+        : 'Movimiento guardado y consultado desde tu cuenta.')
       setForm((current) => ({ ...current, amount: '', tax: '', description: '', date: today }))
       setReceiptId('')
+      setReceiptFileName('')
       setReceiptMessage('')
+      setTelegramImportId('')
     } catch (requestError) {
       setFormError(requestError.message || 'No se pudo guardar el movimiento.')
     } finally {
@@ -221,7 +357,7 @@ export default function MovementsPage() {
           {notice && <div className="alert alert-success" role="status">{notice}</div>}
           <div className="receipt-capture">
             <div className="field">
-              <span>Agregar ticket <small>(opcional)</small></span>
+              <span>{form.type === 'income' ? 'Adjuntar comprobante de ingreso' : 'Agregar ticket'} <small>(opcional)</small></span>
               <div className="receipt-actions">
                 <input
                   ref={cameraInput}
@@ -244,33 +380,47 @@ export default function MovementsPage() {
                   tabIndex={-1}
                   aria-hidden="true"
                 />
-                <button className="button receipt-action-button" type="button" onClick={() => cameraInput.current?.click()} disabled={receiptBusy || saving} aria-describedby="receipt-help" aria-label="Tomar una foto del ticket">
+                <button className="button receipt-action-button" type="button" onClick={() => cameraInput.current?.click()} disabled={receiptBusy || saving} aria-describedby="receipt-help" aria-label={form.type === 'income' ? 'Tomar una foto del comprobante de ingreso' : 'Tomar una foto del ticket'}>
                   Tomar foto
                 </button>
-                <button className="button receipt-action-button" type="button" onClick={() => fileInput.current?.click()} disabled={receiptBusy || saving} aria-describedby="receipt-help" aria-label="Elegir una foto o PDF del ticket">
+                <button className="button receipt-action-button" type="button" onClick={() => fileInput.current?.click()} disabled={receiptBusy || saving} aria-describedby="receipt-help" aria-label={form.type === 'income' ? 'Elegir el comprobante de ingreso' : 'Elegir una foto o PDF del ticket'}>
                   Elegir archivo
                 </button>
               </div>
             </div>
-            <small id="receipt-help" className="receipt-help">Toma una foto, elige una imagen o PDF de una página (hasta 10 MB), o comparte el archivo desde otra app. Las fotos y los PDF se leen en este dispositivo. Revisa el comercio, monto, impuesto, fecha y categoría; la forma de pago se elige manualmente. Para compartir desde otra app, instala Finanzas Claras desde el navegador. El ticket se guarda en privado y se elimina después de 30 días.</small>
-            {receiptBusy && <p className="receipt-status" role="status">{receiptProgress > 0 ? `Leyendo ticket: ${receiptProgress}%…` : 'Leyendo el ticket en este dispositivo y guardándolo…'}</p>}
+            <small id="receipt-help" className="receipt-help">{form.type === 'income'
+              ? 'Adjunta una imagen o PDF de hasta 10 MB. El comprobante queda privado y asociado al ingreso para abrirlo o descargarlo después. Captura el monto y la fecha de nómina manualmente.'
+              : 'Toma una foto, elige una imagen o PDF de una página (hasta 10 MB), o comparte el archivo desde otra app. La lectura de la foto y el PDF ocurre en este dispositivo. Revisa comercio, monto, impuesto, fecha y categoría; la forma de pago se elige manualmente. El ticket queda privado y asociado al gasto hasta que lo quites.'}</small>
+            {receiptId && <p className="receipt-status" role="status">Archivo adjunto: {receiptFileName || 'comprobante'}. El movimiento aún no se ha guardado.</p>}
+            {receiptBusy && <p className="receipt-status" role="status">{receiptProgress > 0 ? `Leyendo ticket: ${receiptProgress}%…` : form.type === 'income' ? 'Guardando el comprobante…' : 'Leyendo el ticket en este dispositivo y guardándolo…'}</p>}
             {receiptError && <div className="alert alert-error" role="alert">{receiptError}</div>}
             {receiptMessage && <div className="alert alert-success" role="status">{receiptMessage}</div>}
           </div>
+          <section className="telegram-import-panel" aria-labelledby="telegram-import-title">
+            <div className="panel-heading">
+              <div><h2 id="telegram-import-title">Tickets por Telegram</h2><p>Recibe tickets y revísalos antes de guardarlos.</p></div>
+            </div>
+            {telegramStatus.connected
+              ? <div className="telegram-connect-row"><span>Telegram está vinculado a tu cuenta.</span><button className="text-button" type="button" onClick={disconnectTelegram} disabled={telegramBusy}>Desvincular</button></div>
+              : <button className="button receipt-action-button" type="button" onClick={connectTelegram} disabled={telegramBusy}>{telegramBusy ? 'Conectando…' : 'Generar código para vincular'}</button>}
+            {telegramCode && <p className="receipt-help">Código de un solo uso: <strong>{telegramCode}</strong>. {telegramStatus.botUsername ? `Envíalo como /link ${telegramCode} al bot @${telegramStatus.botUsername}; vence en 10 minutos.` : 'El bot debe quedar configurado y publicado antes de poder vincularlo.'}</p>}
+            {telegramMessage && <p className="receipt-status" role="status">{telegramMessage}</p>}
+            {telegramImports.length > 0 && <div className="telegram-import-list"><strong>Tickets recibidos</strong>{telegramImports.map((item) => <div className="telegram-import-item" key={item.importId}><span>{item.fileName}<small>Se elimina si no lo importas en 30 días.</small></span><button className="text-button" type="button" onClick={() => reviewTelegramImport(item.importId)} disabled={telegramBusy || receiptBusy || saving}>{telegramBusy ? 'Procesando…' : 'Revisar ticket'}</button></div>)}</div>}
+          </section>
           <form className="form-stack" onSubmit={handleSubmit}>
             <div className="segmented-control" role="group" aria-label="Tipo de movimiento">
               <button className={form.type === 'expense' ? 'selected expense-choice' : ''} type="button" onClick={() => update('type', 'expense')}>− Gasto</button>
-            <button className={form.type === 'income' ? 'selected income-choice' : ''} type="button" onClick={() => update('type', 'income')} disabled={receiptBusy}>＋ Ingreso</button>
+              <button className={form.type === 'income' ? 'selected income-choice' : ''} type="button" onClick={() => update('type', 'income')} disabled={receiptBusy}>＋ Ingreso</button>
             </div>
             <label className="field"><span>Monto (MXN)</span><div className="input-prefix"><span>$</span><input inputMode="decimal" min="0.01" step="0.01" type="number" value={form.amount} onChange={(event) => update('amount', event.target.value)} placeholder="0.00" required /></div></label>
             <label className="field"><span>Impuestos (MXN, opcional)</span><div className="input-prefix"><span>$</span><input inputMode="decimal" min="0" step="0.01" type="number" value={form.tax} onChange={(event) => update('tax', event.target.value)} placeholder="Sugerencia del ticket" /></div></label>
             <div className="form-two-columns">
-              <label className="field"><span>Categoría</span><select value={form.category} onChange={(event) => update('category', event.target.value)} required><option value="">Selecciona una categoría</option>{categories.map((category) => <option key={category} value={category.toLowerCase()}>{category}</option>)}</select></label>
+              <label className="field"><span>Categoría</span><select value={form.category} onChange={(event) => update('category', event.target.value)} required><option value="">Selecciona una categoría</option>{visibleCategories.map((category) => <option key={category} value={category.toLowerCase()}>{category}</option>)}</select></label>
               <label className="field"><span>Fecha</span><input type="date" value={form.date} onChange={(event) => update('date', event.target.value)} required /></label>
             </div>
             <div className="form-two-columns">
               <label className="field"><span>Estado</span><select value={form.status} onChange={(event) => update('status', event.target.value)}><option value="actual">Realizado</option><option value="planned">Previsto</option></select></label>
-              <label className="field"><span>Forma de pago</span><select value={form.paymentMethod} onChange={(event) => update('paymentMethod', event.target.value)} required><option value="">Selecciona una forma de pago</option><option value="cash">Efectivo</option><option value="debit">Débito</option><option value="credit">Crédito</option></select></label>
+              <label className="field"><span>Forma de pago</span><select value={form.paymentMethod} onChange={(event) => update('paymentMethod', event.target.value)} required><option value="">Selecciona una forma de pago</option><option value="cash">Efectivo</option><option value="debit">Débito</option><option value="credit">Crédito</option><option value="transfer">Transferencia</option></select></label>
             </div>
             <label className="field"><span>Descripción <small>(opcional)</small></span><input maxLength="200" value={form.description} onChange={(event) => update('description', event.target.value)} placeholder="Ej. Supermercado de la semana" /></label>
             <button className="button button-primary button-full" type="submit" disabled={saving || receiptBusy}>{saving ? 'Guardando…' : receiptBusy ? 'Leyendo ticket…' : 'Guardar movimiento'}</button>
@@ -281,7 +431,7 @@ export default function MovementsPage() {
           <div className="panel-heading"><div><h2>Historial</h2><p>Hasta los últimos 100 movimientos</p></div><button className="icon-button" type="button" onClick={() => refresh().catch(() => {})} aria-label="Actualizar historial">↻</button></div>
           {error && <div className="alert alert-error" role="alert">{error}</div>}
           {loading ? <p className="empty-state">Cargando movimientos…</p> : ordered.length === 0 ? <div className="empty-state"><div className="empty-mark">↕</div><strong>Aún no hay movimientos</strong><p>Usa el formulario para registrar tu primera entrada o gasto.</p></div> : <div className="table-scroll"><table className="movement-table"><thead><tr><th>Movimiento</th><th>Fecha</th><th>Estado</th><th className="number-cell">Monto</th></tr></thead><tbody>{ordered.map((item) => <tr key={item.transactionId}>
-            <td><div className="table-description"><span className={`transaction-mark small-mark ${item.type === 'income' ? 'mark-income' : 'mark-expense'}`}>{item.type === 'income' ? '＋' : '−'}</span><span><strong>{item.description || item.category || 'Movimiento'}</strong><small>{item.category || 'Sin categoría'} · {item.paymentMethod || 'pago'}</small>{item.receiptId && (receiptUrls[item.receiptId] ? <a className="text-button receipt-view-link" href={receiptUrls[item.receiptId]} target="_blank" rel="noreferrer">Abrir ticket</a> : <button className="text-button receipt-view-link" type="button" onClick={() => openReceipt(item.receiptId)}>Ver ticket</button>)}</span></div></td>
+            <td><div className="table-description"><span className={`transaction-mark small-mark ${item.type === 'income' ? 'mark-income' : 'mark-expense'}`}>{item.type === 'income' ? '＋' : '−'}</span><span><strong>{item.description || item.category || 'Movimiento'}</strong><small>{item.category || 'Sin categoría'} · {item.paymentMethod || 'pago'}</small>{item.receiptId && <span className="receipt-link-actions"><button className="text-button receipt-view-link" type="button" onClick={() => openReceipt(item.receiptId, { fileName: item.receiptFileName || 'comprobante', type: item.receiptType || item.type })}>Abrir archivo</button><button className="text-button receipt-view-link" type="button" onClick={() => openReceipt(item.receiptId, { download: true, fileName: item.receiptFileName || 'comprobante', type: item.receiptType || item.type })}>Descargar</button><button className="text-button receipt-view-link" type="button" onClick={() => removeReceipt(item.receiptId, item.receiptType || item.type)}>Quitar</button></span>}</span></div></td>
             <td>{item.date || '—'}</td><td><span className={`status-pill ${item.status === 'planned' ? 'status-planned' : 'status-actual'}`}>{item.status === 'planned' ? 'Previsto' : 'Realizado'}</span></td><td className={`number-cell ${item.type === 'income' ? 'amount-income' : ''}`}>{item.type === 'income' ? '+' : '−'}{money.format(amountOf(item))}</td>
           </tr>)}</tbody></table></div>}
         </article>
