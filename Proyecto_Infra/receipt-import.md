@@ -22,6 +22,7 @@ El frontend copia durante `npm run dev` y `npm run build` el worker, WebAssembly
 ## Seguridad y costo
 
 - El bucket bloquea acceso público, cifra objetos y exige HTTPS. Las URL prefirmadas caducan y están asociadas al usuario autenticado.
+- CORS permite el sitio CloudFront y `http://127.0.0.1:5173` para pruebas desde Vite local. El permiso de CORS solo permite al navegador leer la respuesta; la carga sigue necesitando una URL prefirmada emitida tras validar el JWT.
 - El navegador procesa la foto localmente; solo la carga a S3 cuando la persona agrega el ticket como adjunto.
 - No hay una acción de Textract ni una ruta `/receipts/analyze` en la nueva versión. El rol Lambda solo conserva permisos necesarios para transacciones y objetos `receipts/*`.
 - Tesseract.js y el modelo son software/datos abiertos. El OCR no tiene costo por llamada. El sitio, la carga y almacenamiento de tickets siguen usando AWS y pueden generar cargos si se exceden créditos o cuotas gratuitas; no se puede prometer que todo AWS sea gratuito de forma ilimitada.

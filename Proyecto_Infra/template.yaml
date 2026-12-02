@@ -64,6 +64,7 @@ Resources:
               - HEAD
             AllowedOrigins:
               - !Ref WebAppOrigin
+              - "http://127.0.0.1:5173"
             ExposedHeaders:
               - ETag
             MaxAge: 300

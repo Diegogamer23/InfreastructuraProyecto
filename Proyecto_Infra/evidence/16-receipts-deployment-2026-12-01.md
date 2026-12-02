@@ -75,3 +75,12 @@ Para evitar depender del entitlement de Textract o cambiar el plan de la cuenta,
 - Comprobaciones locales posteriores al cambio: siete pruebas frontend, seis pruebas backend, ESLint, build Vite y `compileall` pasaron. `cfn-lint --non-zero-exit-code error Proyecto_Infra/template.yaml` terminó con código 0 y tres avisos `W3002` relacionados con `CodeUri` local que se resuelve al empaquetar.
 - No se volvió a llamar a Textract. El OCR de foto no tiene cobro por página; el alojamiento estático, las llamadas de API, las cargas S3 y DynamoDB siguen sujetos al consumo normal de AWS.
 - Sigue pendiente la prueba con una sesión Cognito real: autenticarse en el sitio, escanear un ticket propio, revisar el borrador, guardar el movimiento y abrir el adjunto. También falta validar compartir desde un teléfono con la PWA instalada. Las pruebas automatizadas y los chequeos HTTP no sustituyen esa comprobación de usuario.
+
+## Corrección de CORS para pruebas locales
+
+Al probar una carga desde `http://127.0.0.1:5173`, el navegador mostró un error de conexión con S3. La inspección confirmó que el bucket solo permitía el origen CloudFront; la llamada a la API se hace por el proxy local y el bloqueo ocurría en la carga directa del archivo a S3.
+
+- Se añadió únicamente `http://127.0.0.1:5173` a `AllowedOrigins` del bucket privado. Los métodos permitidos y la política del bucket no cambiaron; CORS no concede acceso sin la URL prefirmada emitida tras validar Cognito.
+- CloudFormation terminó en `UPDATE_COMPLETE`; no se reemplazó ni eliminó ningún recurso.
+- La preflight de navegador para `POST` desde el origen local respondió HTTP 200 y devolvió `Access-Control-Allow-Origin: http://127.0.0.1:5173`. El servidor Vite local también respondió HTTP 200.
+- Falta que la persona vuelva a elegir su archivo en el formulario para confirmar una carga prefirmada real desde su sesión Cognito.

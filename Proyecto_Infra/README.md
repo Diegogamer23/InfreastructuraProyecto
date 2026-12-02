@@ -68,6 +68,7 @@ API: `https://3wsywaa6oh.execute-api.us-east-1.amazonaws.com`
 - Plantilla: `cfn-lint --non-zero-exit-code error` salió correctamente; conserva tres avisos `W3002` porque el código Lambda local se empaqueta con `cloudformation package`.
 - Publicación HTTPS: el sitio, la ruta de movimientos y los recursos OCR (worker, WebAssembly y modelo español) respondieron HTTP 200.
 - API sin token: `POST /receipts/upload-url` respondió HTTP 401, como corresponde a una ruta protegida.
+- CORS del bucket de tickets permite el origen del sitio publicado y `http://127.0.0.1:5173` para pruebas locales. El bucket sigue siendo privado; CORS no concede permisos de lectura ni de carga por sí solo.
 - No se probó en esta revisión una sesión Cognito real, guardar un movimiento desde una cuenta real ni compartir desde un teléfono. Se necesita iniciar sesión con una cuenta de prueba para confirmar ese tramo de navegador. Web Share Target depende de que el navegador y sistema lo soporten y de instalar la PWA.
 - No hay alertas de AWS Budgets configuradas; Billing, créditos y costos deben revisarse por separado.
 
