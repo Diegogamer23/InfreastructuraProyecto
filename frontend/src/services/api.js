@@ -56,6 +56,13 @@ export function createTransaction(transaction) {
   })
 }
 
+export function confirmTransaction(transactionId, changes = {}) {
+  return apiRequest(`/transactions/${encodeURIComponent(transactionId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status: 'actual', ...changes }),
+  })
+}
+
 export function createReceiptUpload(file) {
   return apiRequest('/receipts/upload-url', {
     method: 'POST',

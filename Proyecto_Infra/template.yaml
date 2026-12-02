@@ -237,6 +237,8 @@ Resources:
                 Action:
                   - dynamodb:PutItem
                   - dynamodb:Query
+                  - dynamodb:GetItem
+                  - dynamodb:UpdateItem
                 Resource: !GetAtt TransactionsTable.Arn
               - Effect: Allow
                 Action:
@@ -295,6 +297,7 @@ Resources:
         AllowMethods:
           - GET
           - POST
+          - PATCH
           - OPTIONS
         AllowHeaders:
           - content-type
@@ -360,6 +363,15 @@ Resources:
     Properties:
       ApiId: !Ref TransactionsHttpApi
       RouteKey: "GET /transactions"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref FinanceJwtAuthorizer
+      Target: !Sub "integrations/${TransactionsIntegration}"
+
+  UpdateTransactionRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref TransactionsHttpApi
+      RouteKey: "PATCH /transactions/{transactionId}"
       AuthorizationType: JWT
       AuthorizerId: !Ref FinanceJwtAuthorizer
       Target: !Sub "integrations/${TransactionsIntegration}"
