@@ -756,7 +756,21 @@ Resources:
       FunctionName: !Ref DemoFunction
       Action: lambda:InvokeFunction
       Principal: apigateway.amazonaws.com
-      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${TransactionsHttpApi}/*/*/transactions*"
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${TransactionsHttpApi}/*/*/transactions"
+
+  ExecutePlannedTransactionInvokePermission:
+    Type: AWS::Lambda::Permission
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: permite a API Gateway invocar la actualización de un gasto previsto propio.
+        must:
+          - limitar el origen a la API, método PATCH y una ruta de transacción
+        mutable: change-with-constraints
+    Properties:
+      FunctionName: !Ref DemoFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${TransactionsHttpApi}/*/PATCH/transactions/*"
 
   ReceiptsApiInvokePermission:
     Type: AWS::Lambda::Permission
