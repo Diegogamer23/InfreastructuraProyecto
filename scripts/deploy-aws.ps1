@@ -234,11 +234,14 @@ try {
         throw "La plantilla empaquetada supera el límite de 51,200 bytes para --template-body."
     }
 
-    $templateUri = ([System.Uri]::new((Resolve-Path $packagedTemplate).Path)).AbsoluteUri
+    # AWS CLI's file:// parameter reader on Windows expects the native drive
+    # path after the scheme. Uri.AbsoluteUri turns C:\... into file:///C:/...,
+    # which AWS CLI interprets as an invalid /C:/... filesystem path.
+    $templateBodyFile = "file://$((Resolve-Path $packagedTemplate).Path)"
     $createArgs = @(
         "cloudformation", "create-change-set", "--stack-name", $StackName,
         "--change-set-name", $changeSetName, "--change-set-type", "UPDATE",
-        "--template-body", $templateUri, "--capabilities", "CAPABILITY_NAMED_IAM",
+        "--template-body", $templateBodyFile, "--capabilities", "CAPABILITY_NAMED_IAM",
         "--parameters", "ParameterKey=WebAppOrigin,UsePreviousValue=true",
         "ParameterKey=TelegramBotUsername,UsePreviousValue=true",
         "--description", "Actualización desde main commit $commit", "--region", $Region,
