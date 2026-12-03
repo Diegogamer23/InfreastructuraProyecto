@@ -237,6 +237,11 @@ def execute_planned_transaction(user_id, transaction_id):
 
 
 def handler(event, context):
+    if os.environ.get("DATABASE_MODE", "DYNAMODB").strip().upper() == "AURORA":
+        from aurora_transactions import handler as aurora_handler
+
+        return aurora_handler(event, context)
+
     try:
         if event.get("action") == "save-demo":
             return create_transaction(

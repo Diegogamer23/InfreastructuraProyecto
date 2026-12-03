@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { IconArrowUpRight, IconCircleCheck, IconCreditCard, IconCreditCardPay, IconPlus, IconRefresh } from '@tabler/icons-react'
 import { listCards, saveCard, setCardActive } from '../services/api.js'
 import { useTransactions } from '../hooks/useTransactions.js'
 
@@ -190,22 +191,22 @@ export default function CardsPage() {
 
       <section className="metric-grid cards-metrics" aria-label="Resumen de tarjetas">
         <article className="metric-card metric-featured">
-          <div className="metric-heading"><span>Límite total</span><span className="metric-icon icon-purple">▤</span></div>
+          <div className="metric-heading"><span>Límite total</span><span className="metric-icon icon-purple"><IconCreditCard size={17} stroke={1.8} /></span></div>
           <strong className="metric-value">{money.format(totalLimit)}</strong>
           <span className="metric-footnote">Suma de los límites registrados</span>
         </article>
         <article className="metric-card">
-          <div className="metric-heading"><span>Saldo utilizado</span><span className="metric-icon icon-orange">↗</span></div>
+          <div className="metric-heading"><span>Saldo utilizado</span><span className="metric-icon icon-orange"><IconArrowUpRight size={17} stroke={1.8} /></span></div>
           <strong className="metric-value">{money.format(totalBalance)}</strong>
           <span className="metric-footnote">Actualiza el saldo después de cada pago</span>
         </article>
         <article className="metric-card">
-          <div className="metric-heading"><span>Crédito disponible</span><span className="metric-icon icon-green">✓</span></div>
+          <div className="metric-heading"><span>Crédito disponible</span><span className="metric-icon icon-green"><IconCircleCheck size={17} stroke={1.8} /></span></div>
           <strong className="metric-value">{money.format(totalLimit - totalBalance)}</strong>
           <span className="metric-footnote">Límite total menos saldo utilizado</span>
         </article>
         <article className="metric-card">
-          <div className="metric-heading"><span>Tarjetas activas</span><span className="metric-icon">▤</span></div>
+          <div className="metric-heading"><span>Tarjetas activas</span><span className="metric-icon"><IconCreditCard size={17} stroke={1.8} /></span></div>
           <strong className="metric-value">{activeCardCount}</strong>
           <span className="metric-footnote">Solo estas se ofrecen al registrar movimientos</span>
         </article>
@@ -225,7 +226,7 @@ export default function CardsPage() {
         <article className="panel card-form-panel">
           <div className="panel-heading">
             <div><h2>{editingCardId ? 'Editar tarjeta' : 'Registrar tarjeta'}</h2><p>Captura los datos manualmente.</p></div>
-            <span className="panel-spark">＋</span>
+            <span className="panel-spark"><IconPlus size={18} stroke={1.8} /></span>
           </div>
           <form className="form-stack" onSubmit={handleSubmit}>
             <label className="field"><span>Tipo de tarjeta</span><select name="type" onChange={updateField} value={form.type}><option value="credit">Crédito</option><option value="debit">Débito</option></select></label>
@@ -248,10 +249,10 @@ export default function CardsPage() {
         <article className="panel cards-list-panel">
           <div className="panel-heading">
             <div><h2>Tus tarjetas</h2><p>Desactiva las que ya no uses; sus movimientos anteriores se conservan.</p></div>
-            <button aria-label="Actualizar tarjetas" className="icon-button" onClick={() => refreshCards()} type="button">↻</button>
+            <button aria-label="Actualizar tarjetas" className="icon-button" onClick={() => refreshCards()} type="button"><IconRefresh size={18} stroke={1.8} /></button>
           </div>
           {loading ? <p className="empty-state">Cargando tarjetas…</p> : cardsWithDates.length === 0 ? (
-            <div className="empty-state"><div className="empty-mark">▤</div><strong>Aún no registras tarjetas</strong><p>Agrega una tarjeta para consultar su saldo utilizado y la próxima fecha límite de pago.</p></div>
+            <div className="empty-state"><div className="empty-mark"><IconCreditCard size={20} stroke={1.8} /></div><strong>Aún no registras tarjetas</strong><p>Agrega una tarjeta para consultar su saldo utilizado y la próxima fecha límite de pago.</p></div>
           ) : (
             <div className="cards-grid">
               {cardsWithDates.map((card, index) => {
@@ -263,7 +264,7 @@ export default function CardsPage() {
                 const isCredit = card.type === 'credit'
                 return (
                   <article className={`credit-card${index % 2 ? ' credit-card-alt' : ''}${card.active ? '' : ' credit-card-inactive'}`} key={card.cardId}>
-                    <div className="credit-card-top"><span className="credit-card-brand">{card.issuer}</span><span className="credit-card-chip" aria-hidden="true">▦</span></div>
+                    <div className="credit-card-top"><span className="credit-card-brand">{card.issuer}</span><span className="credit-card-chip" aria-hidden="true"><IconCreditCardPay size={21} stroke={1.8} /></span></div>
                     <h3>{card.name}</h3>
                     <div className="credit-card-dates"><span>{isCredit ? 'Crédito' : 'Débito'}</span><strong>{card.active ? 'Activa' : 'Desactivada'}</strong></div>
                     <div className="credit-card-balance"><span>{isCredit ? 'Saldo utilizado' : 'Saldo aproximado'}</span><strong>{money.format(balance)}</strong></div>

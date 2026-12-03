@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { IconArrowDownRight, IconCalendar, IconCategory2, IconCircleCheck, IconPlus, IconRefresh, IconSparkles } from '@tabler/icons-react'
 import { listBudgets, saveBudget } from '../services/api.js'
 import { useTransactions } from '../hooks/useTransactions.js'
 
@@ -128,26 +129,26 @@ export default function BudgetsPage() {
       {notice && <div className="alert alert-success" role="status">{notice}</div>}
 
       <section className="metric-grid budget-metrics" aria-label="Resumen de presupuestos">
-        <article className="metric-card metric-featured"><div className="metric-heading"><span>Límite asignado</span><span className="metric-icon icon-purple">◷</span></div><strong className="metric-value">{money.format(totalBudget)}</strong><span className="metric-footnote">Suma de tus límites para este mes</span></article>
-        <article className="metric-card"><div className="metric-heading"><span>Gastado en categorías con límite</span><span className="metric-icon icon-orange">↘</span></div><strong className="metric-value">{transactionsLoading ? '—' : money.format(totalAssignedSpent)}</strong><span className="metric-footnote">Solo gastos reales de este mes</span></article>
-        <article className="metric-card"><div className="metric-heading"><span>Disponible en esos límites</span><span className="metric-icon icon-green">✓</span></div><strong className="metric-value">{transactionsLoading ? '—' : money.format(totalBudget - totalAssignedSpent)}</strong><span className="metric-footnote">Puede ser negativo si rebasaste un límite</span></article>
-        <article className="metric-card"><div className="metric-heading"><span>Categorías planeadas</span><span className="metric-icon">▦</span></div><strong className="metric-value">{budgets.length}</strong><span className="metric-footnote">Con un límite para este mes</span></article>
+        <article className="metric-card metric-featured"><div className="metric-heading"><span>Límite asignado</span><span className="metric-icon icon-purple"><IconCalendar size={17} stroke={1.8} /></span></div><strong className="metric-value">{money.format(totalBudget)}</strong><span className="metric-footnote">Suma de tus límites para este mes</span></article>
+        <article className="metric-card"><div className="metric-heading"><span>Gastado en categorías con límite</span><span className="metric-icon icon-orange"><IconArrowDownRight size={17} stroke={1.8} /></span></div><strong className="metric-value">{transactionsLoading ? '—' : money.format(totalAssignedSpent)}</strong><span className="metric-footnote">Solo gastos reales de este mes</span></article>
+        <article className="metric-card"><div className="metric-heading"><span>Disponible en esos límites</span><span className="metric-icon icon-green"><IconCircleCheck size={17} stroke={1.8} /></span></div><strong className="metric-value">{transactionsLoading ? '—' : money.format(totalBudget - totalAssignedSpent)}</strong><span className="metric-footnote">Puede ser negativo si rebasaste un límite</span></article>
+        <article className="metric-card"><div className="metric-heading"><span>Categorías planeadas</span><span className="metric-icon"><IconCategory2 size={17} stroke={1.8} /></span></div><strong className="metric-value">{budgets.length}</strong><span className="metric-footnote">Con un límite para este mes</span></article>
       </section>
 
       <section className="budget-layout">
         <article className="panel budget-form-panel">
-          <div className="panel-heading"><div><h2>Nuevo límite</h2><p>Un límite por categoría y mes; puedes actualizarlo cuando quieras.</p></div><span className="panel-spark">＋</span></div>
+          <div className="panel-heading"><div><h2>Nuevo límite</h2><p>Un límite por categoría y mes; puedes actualizarlo cuando quieras.</p></div><span className="panel-spark"><IconPlus size={18} stroke={1.8} /></span></div>
           <form className="form-stack" onSubmit={handleSubmit}>
             <label className="field"><span>Categoría</span><select value={form.category} onChange={(event) => setForm((current) => ({ ...current, category: event.target.value }))}>{categories.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
             <label className="field"><span>Límite mensual (MXN)</span><div className="input-prefix"><span>$</span><input inputMode="decimal" min="0.01" step="0.01" type="number" value={form.limitAmount} onChange={(event) => setForm((current) => ({ ...current, limitAmount: event.target.value }))} placeholder="0.00" required /></div></label>
             <button className="button button-primary button-full" type="submit" disabled={saving}>{saving ? 'Guardando…' : 'Guardar límite'}</button>
           </form>
-          <div className="budget-form-note"><span>✦</span><p>Al guardar otra vez la misma categoría y mes, se actualiza su límite en lugar de crear un duplicado.</p></div>
+          <div className="budget-form-note"><span><IconSparkles size={16} stroke={1.8} /></span><p>Al guardar otra vez la misma categoría y mes, se actualiza su límite en lugar de crear un duplicado.</p></div>
         </article>
 
         <article className="panel budgets-list-panel">
-          <div className="panel-heading"><div><h2>Progreso por categoría</h2><p>El gasto se calcula con los movimientos reales que registraste.</p></div><button className="icon-button" type="button" onClick={() => refreshBudgets()} aria-label="Actualizar presupuestos">↻</button></div>
-          {loading ? <p className="empty-state">Cargando presupuestos…</p> : summaries.length === 0 ? <div className="empty-state"><div className="empty-mark">◷</div><strong>Empieza con una categoría</strong><p>Establece un límite y los gastos asociados aparecerán aquí.</p></div> : <div className="budget-list">{summaries.map((item) => {
+          <div className="panel-heading"><div><h2>Progreso por categoría</h2><p>El gasto se calcula con los movimientos reales que registraste.</p></div><button className="icon-button" type="button" onClick={() => refreshBudgets()} aria-label="Actualizar presupuestos"><IconRefresh size={18} stroke={1.8} /></button></div>
+          {loading ? <p className="empty-state">Cargando presupuestos…</p> : summaries.length === 0 ? <div className="empty-state"><div className="empty-mark"><IconCategory2 size={20} stroke={1.8} /></div><strong>Empieza con una categoría</strong><p>Establece un límite y los gastos asociados aparecerán aquí.</p></div> : <div className="budget-list">{summaries.map((item) => {
             const categoryLabel = categories.find(([value]) => value === item.category)?.[1] || item.category
             const overBudget = item.remaining < 0
             return <div className="budget-item" key={item.budgetKey}>

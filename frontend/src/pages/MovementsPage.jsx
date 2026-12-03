@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { IconArrowDownRight, IconArrowUpRight, IconArrowsExchange, IconPaperclip, IconPlus, IconRefresh } from '@tabler/icons-react'
 import {
   createReceiptUpload,
   createTransaction,
@@ -10,7 +11,7 @@ import {
 } from '../services/api.js'
 import { useTransactions } from '../hooks/useTransactions.js'
 import { consumeSharedReceipt } from '../services/sharedReceipt.js'
-import { readReceiptFile } from '../services/receiptOcr.js'
+import { readPayrollFile, readReceiptFile } from '../services/receiptOcr.js'
 
 const money = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' })
 const now = new Date()
@@ -97,16 +98,17 @@ export default function MovementsPage() {
     let readError = ''
     let uploaded = false
     try {
-      if (documentType === 'expense') {
+      if (documentType === 'expense' || documentType === 'income') {
         const isPdf = receiptFile.type === 'application/pdf'
-        setReceiptMessage(isPdf ? 'Leyendo el PDF en este dispositivo…' : 'Leyendo la foto en este dispositivo…')
+        const label = documentType === 'income' ? 'la nómina' : (isPdf ? 'el PDF' : 'la foto')
+        setReceiptMessage(`Leyendo ${label} en este dispositivo…`)
         try {
-          draft = await readReceiptFile(receiptFile, setReceiptProgress)
+          draft = documentType === 'income'
+            ? await readPayrollFile(receiptFile, setReceiptProgress)
+            : await readReceiptFile(receiptFile, setReceiptProgress)
         } catch (requestError) {
-          readError = requestError.message || `No pude leer el texto del ${isPdf ? 'PDF' : 'ticket'}.`
+          readError = requestError.message || `No pude leer el texto de ${documentType === 'income' ? 'la nómina' : (isPdf ? 'el PDF' : 'el ticket')}.`
         }
-      } else {
-        setReceiptMessage('Guardando el comprobante de ingreso en tu espacio privado…')
       }
 
       setReceiptMessage(documentType === 'income' ? 'Guardando el comprobante en tu espacio privado…' : 'Guardando el ticket en tu espacio privado…')
@@ -117,11 +119,22 @@ export default function MovementsPage() {
         setReceiptFileName(upload.fileName || receiptFile.name)
         uploaded = true
       } catch (uploadError) {
-        setReceiptError(`${uploadError.message || 'No se pudo guardar el archivo.'}${draft?.amount ? ' La sugerencia leída sigue en el formulario; puedes guardar el gasto sin adjunto.' : ''}`)
+        setReceiptError(`${uploadError.message || 'No se pudo guardar el archivo.'}${draft?.amount ? ` La sugerencia leída sigue en el formulario; puedes guardar ${documentType === 'income' ? 'el ingreso' : 'el gasto'} sin adjunto.` : ''}`)
       }
 
       setForm((current) => documentType === 'income'
-        ? { ...current, type: 'income', status: 'actual' }
+        ? {
+          ...current,
+          type: 'income',
+          status: 'actual',
+          amount: draft?.currency && draft.currency !== 'MXN' ? '' : (draft?.amount || ''),
+          tax: '',
+          category: draft?.category || 'nómina',
+          description: draft?.description || 'Nómina',
+          date: draft?.date || '',
+          paymentMethod: 'transfer',
+          cardId: '',
+        }
         : {
           ...current,
           type: 'expense',
@@ -135,20 +148,25 @@ export default function MovementsPage() {
         })
 
       if (documentType === 'income') {
-        setReceiptMessage(uploaded
-          ? 'Comprobante de ingreso adjunto. Captura el monto y la fecha de nómina; el archivo se conservará junto con el movimiento.'
-          : 'No se pudo adjuntar el comprobante de ingreso.')
+        if (readError) {
+          setReceiptMessage(`No pude leer la nómina. ${uploaded ? 'Quedó adjunta; captura el monto y la fecha manualmente.' : 'Captura el monto y la fecha manualmente.'}`)
+        } else {
+          const result = draft?.amount
+            ? 'Nómina leída. Revisa el monto y la fecha antes de guardar.'
+            : 'No identifiqué el sueldo neto; completa el monto y la fecha.'
+          const currencyNote = draft?.currency && draft.currency !== 'MXN'
+            ? ` Detecté ${draft.currency}; convierte el neto a MXN antes de capturarlo.`
+            : draft?.amount && !draft.currency
+              ? ' No apareció la moneda; confirma que el importe sea MXN.'
+              : ''
+          setReceiptMessage(`${result}${currencyNote}${uploaded ? ' Comprobante adjunto.' : ''}`)
+        }
       } else if (readError) {
-        setReceiptMessage(`${readError} ${uploaded ? 'El ticket quedó adjunto.' : 'No se pudo adjuntar el archivo.'}`)
+        setReceiptMessage(`No pude leer el ticket. ${uploaded ? 'Quedó adjunto; captura los datos.' : 'Captura los datos manualmente.'}`)
       } else {
-        const amountNote = draft?.amount ? ` Total sugerido: ${money.format(Number(draft.amount))}.` : ' No identifiqué el total; captura el monto manualmente.'
-        const currencyNote = draft?.currency && draft.currency !== 'MXN' ? ` Detecté ${draft.currency}; no hice conversión, captura el equivalente en MXN.` : draft?.amount && !draft.currency ? ' Confirma que el importe esté en MXN.' : ''
-        const uploadNote = uploaded ? ' El ticket quedó adjunto.' : ' El archivo no se guardó como adjunto.'
-        const detected = [draft?.merchant && 'comercio', draft?.items?.length && 'productos', draft?.amount && 'monto', draft?.tax && 'impuesto', draft?.date && 'fecha', draft?.category && 'categoría', draft?.paymentMethod && 'forma de pago'].filter(Boolean)
-        const fieldsNote = detected.length ? ` Identifiqué: ${detected.join(', ')}.` : ' No pude identificar campos con claridad.'
-        const paymentLabel = { cash: 'efectivo', debit: 'débito', credit: 'crédito' }[draft?.paymentMethod]
-        const paymentNote = paymentLabel ? ` Sugiero ${paymentLabel}; confirma que coincida con tu pago.` : ' Elige manualmente efectivo, débito o crédito.'
-        setReceiptMessage(`Lectura terminada en este dispositivo.${fieldsNote}${amountNote}${currencyNote}${uploadNote} Revisa los datos.${paymentNote}`)
+        const currencyNote = draft?.currency && draft.currency !== 'MXN' ? ` Detecté ${draft.currency}; escribe el equivalente en MXN.` : ''
+        const result = draft?.amount ? 'Ticket leído. Confirma monto y fecha.' : 'No identifiqué el total; captura el monto.'
+        setReceiptMessage(`${result}${currencyNote}${uploaded ? ' Ticket adjunto.' : ''}`)
       }
     } finally {
       setReceiptBusy(false)
@@ -298,9 +316,13 @@ export default function MovementsPage() {
 
       <section className="movement-layout">
         <article className="panel movement-form-panel">
-          <div className="panel-heading"><div><h2>Nuevo movimiento</h2><p>Tu información queda asociada a tu cuenta.</p></div><span className="panel-spark">＋</span></div>
+          <div className="panel-heading"><div><h2>Nuevo movimiento</h2><p>Tu información queda asociada a tu cuenta.</p></div><span className="panel-spark"><IconPlus size={18} stroke={1.8} /></span></div>
           {formError && <div className="alert alert-error" role="alert">{formError}</div>}
           {notice && <div className="alert alert-success" role="status">{notice}</div>}
+          <div className="segmented-control" role="group" aria-label="Tipo de movimiento">
+            <button className={form.type === 'expense' ? 'selected expense-choice' : ''} type="button" onClick={() => update('type', 'expense')} disabled={receiptBusy || saving}><IconArrowDownRight size={16} stroke={1.8} /> Gasto</button>
+            <button className={form.type === 'income' ? 'selected income-choice' : ''} type="button" onClick={() => update('type', 'income')} disabled={receiptBusy || saving}><IconArrowUpRight size={16} stroke={1.8} /> Ingreso</button>
+          </div>
           <div className="receipt-capture">
             <div className="field">
               <span>{form.type === 'income' ? 'Adjuntar comprobante de ingreso' : 'Agregar ticket'} <small>(opcional)</small></span>
@@ -326,29 +348,24 @@ export default function MovementsPage() {
                   tabIndex={-1}
                   aria-hidden="true"
                 />
-                <button className="button receipt-action-button" type="button" onClick={() => cameraInput.current?.click()} disabled={receiptBusy || saving} aria-describedby="receipt-help" aria-label={form.type === 'income' ? 'Tomar una foto del comprobante de ingreso' : 'Tomar una foto del ticket'}>
+                <button className="button receipt-action-button" type="button" onClick={() => cameraInput.current?.click()} disabled={receiptBusy || saving} aria-label={form.type === 'income' ? 'Tomar una foto del comprobante de ingreso' : 'Tomar una foto del ticket'}>
                   Tomar foto
                 </button>
-                <button className="button receipt-action-button" type="button" onClick={() => fileInput.current?.click()} disabled={receiptBusy || saving} aria-describedby="receipt-help" aria-label={form.type === 'income' ? 'Elegir el comprobante de ingreso' : 'Elegir una foto o PDF del ticket'}>
+                <button className="button receipt-action-button" type="button" onClick={() => fileInput.current?.click()} disabled={receiptBusy || saving} aria-label={form.type === 'income' ? 'Elegir el comprobante de ingreso' : 'Elegir una foto o PDF del ticket'}>
                   Elegir archivo
                 </button>
               </div>
             </div>
-            <small id="receipt-help" className="receipt-help">{form.type === 'income'
-              ? 'Adjunta una imagen o PDF de hasta 10 MB. El comprobante queda privado y asociado al ingreso para abrirlo o descargarlo después. Captura el monto y la fecha de nómina manualmente.'
-              : 'Toma una foto, elige una imagen o PDF de una página (hasta 10 MB), o comparte el archivo desde otra app. La lectura de la foto y el PDF ocurre en este dispositivo. Revisa comercio, monto, impuesto, fecha y categoría; la forma de pago se elige manualmente. El ticket queda privado y asociado al gasto hasta que lo quites.'}</small>
-            {receiptId && <p className="receipt-status" role="status">Archivo adjunto: {receiptFileName || 'comprobante'}. El movimiento aún no se ha guardado.</p>}
-            {receiptBusy && <p className="receipt-status" role="status">{receiptProgress > 0 ? `Leyendo ticket: ${receiptProgress}%…` : form.type === 'income' ? 'Guardando el comprobante…' : 'Leyendo el ticket en este dispositivo y guardándolo…'}</p>}
+            {receiptId && <div className="receipt-file-summary" role="status"><span className="receipt-file-chip" title={receiptFileName || 'Comprobante adjunto'}><IconPaperclip size={14} stroke={1.8} /><span>{receiptFileName || 'Comprobante'}</span></span><span className="receipt-file-state">Adjunto</span><span className="sr-only">Guarda el movimiento para conservar el comprobante.</span></div>}
+            {receiptBusy && <p className="receipt-status" role="status">{receiptProgress > 0 ? `Leyendo ${form.type === 'income' ? 'la nómina' : 'el ticket'}: ${receiptProgress}%…` : receiptMessage || 'Preparando el archivo…'}</p>}
             {receiptError && <div className="alert alert-error" role="alert">{receiptError}</div>}
             {receiptMessage && <div className="alert alert-success" role="status">{receiptMessage}</div>}
           </div>
-          <form className="form-stack" onSubmit={handleSubmit}>
-            <div className="segmented-control" role="group" aria-label="Tipo de movimiento">
-              <button className={form.type === 'expense' ? 'selected expense-choice' : ''} type="button" onClick={() => update('type', 'expense')}>− Gasto</button>
-              <button className={form.type === 'income' ? 'selected income-choice' : ''} type="button" onClick={() => update('type', 'income')} disabled={receiptBusy}>＋ Ingreso</button>
+          <form className="form-stack movement-form-stack" onSubmit={handleSubmit}>
+            <div className="form-two-columns movement-amount-columns">
+              <label className="field"><span>Monto (MXN)</span><div className="input-prefix"><span>$</span><input inputMode="decimal" min="0.01" step="0.01" type="number" value={form.amount} onChange={(event) => update('amount', event.target.value)} placeholder="0.00" required /></div></label>
+              <label className="field"><span>Impuestos (MXN, opcional)</span><div className="input-prefix"><span>$</span><input inputMode="decimal" min="0" step="0.01" type="number" value={form.tax} onChange={(event) => update('tax', event.target.value)} placeholder="Sugerencia del ticket" /></div></label>
             </div>
-            <label className="field"><span>Monto (MXN)</span><div className="input-prefix"><span>$</span><input inputMode="decimal" min="0.01" step="0.01" type="number" value={form.amount} onChange={(event) => update('amount', event.target.value)} placeholder="0.00" required /></div></label>
-            <label className="field"><span>Impuestos (MXN, opcional)</span><div className="input-prefix"><span>$</span><input inputMode="decimal" min="0" step="0.01" type="number" value={form.tax} onChange={(event) => update('tax', event.target.value)} placeholder="Sugerencia del ticket" /></div></label>
             <div className="form-two-columns">
               <label className="field"><span>Categoría</span><select value={form.category} onChange={(event) => update('category', event.target.value)} required><option value="">Selecciona una categoría</option>{visibleCategories.map((category) => <option key={category} value={category.toLowerCase()}>{category}</option>)}</select></label>
               <label className="field"><span>Fecha</span><input type="date" value={form.date} onChange={(event) => update('date', event.target.value)} required /></label>
@@ -360,15 +377,15 @@ export default function MovementsPage() {
             <label className="field"><span>Tarjeta relacionada <small>(opcional)</small></span><select value={form.cardId || ''} onChange={(event) => update('cardId', event.target.value)}><option value="">Sin tarjeta asociada</option>{cards.filter((card) => card.active !== false).map((card) => <option key={card.cardId} value={card.cardId}>{card.name} · {card.type === 'debit' ? 'Débito' : 'Crédito'} · {card.issuer}</option>)}</select></label>
             {cardsError && <p className="receipt-help">{cardsError} Puedes registrar el movimiento sin asociar tarjeta.</p>}
             <label className="field"><span>Descripción <small>(opcional)</small></span><input maxLength="200" value={form.description} onChange={(event) => update('description', event.target.value)} placeholder="Ej. Supermercado de la semana" /></label>
-            <button className="button button-primary button-full" type="submit" disabled={saving || receiptBusy}>{saving ? 'Guardando…' : receiptBusy ? 'Leyendo ticket…' : 'Guardar movimiento'}</button>
+            <button className="button button-primary button-full" type="submit" disabled={saving || receiptBusy}>{saving ? 'Guardando…' : receiptBusy ? form.type === 'income' ? 'Guardando comprobante…' : 'Leyendo ticket…' : 'Guardar movimiento'}</button>
           </form>
         </article>
 
         <article className="panel movement-history-panel">
-          <div className="panel-heading"><div><h2>Historial</h2><p>Hasta los últimos 100 movimientos</p></div><button className="icon-button" type="button" onClick={() => refresh().catch(() => {})} aria-label="Actualizar historial">↻</button></div>
+          <div className="panel-heading"><div><h2>Historial</h2><p>{loading ? 'Cargando movimientos…' : `${transactions.length} ${transactions.length === 1 ? 'movimiento' : 'movimientos'} recientes · máximo 100`}</p></div><button className="icon-button" type="button" onClick={() => refresh().catch(() => {})} aria-label="Actualizar historial"><IconRefresh size={18} stroke={1.8} /></button></div>
           {error && <div className="alert alert-error" role="alert">{error}</div>}
-          {loading ? <p className="empty-state">Cargando movimientos…</p> : ordered.length === 0 ? <div className="empty-state"><div className="empty-mark">↕</div><strong>Aún no hay movimientos</strong><p>Usa el formulario para registrar tu primera entrada o gasto.</p></div> : <div className="table-scroll"><table className="movement-table"><thead><tr><th>Movimiento</th><th>Fecha</th><th>Estado</th><th className="number-cell">Monto</th><th>Acción</th></tr></thead><tbody>{ordered.map((item) => <tr key={item.transactionId}>
-            <td><div className="table-description"><span className={`transaction-mark small-mark ${item.type === 'income' ? 'mark-income' : 'mark-expense'}`}>{item.type === 'income' ? '＋' : '−'}</span><span><strong>{item.description || item.category || 'Movimiento'}</strong><small>{item.category || 'Sin categoría'} · {item.paymentMethod || 'pago'}{item.cardId ? ` · ${cards.find((card) => card.cardId === item.cardId)?.name || 'Tarjeta'}` : ''}</small>{item.receiptId && <span className="receipt-link-actions"><button className="text-button receipt-view-link" type="button" onClick={() => openReceipt(item.receiptId, { fileName: item.receiptFileName || 'comprobante', type: item.receiptType || item.type })}>Abrir archivo</button><button className="text-button receipt-view-link" type="button" onClick={() => openReceipt(item.receiptId, { download: true, fileName: item.receiptFileName || 'comprobante', type: item.receiptType || item.type })}>Descargar</button><button className="text-button receipt-view-link" type="button" onClick={() => removeReceipt(item.receiptId, item.receiptType || item.type)}>Quitar</button></span>}</span></div></td>
+          {loading ? <p className="empty-state">Cargando movimientos…</p> : ordered.length === 0 ? <div className="empty-state"><div className="empty-mark"><IconArrowsExchange size={21} stroke={1.8} /></div><strong>Aún no hay movimientos</strong><p>Usa el formulario para registrar tu primera entrada o gasto.</p></div> : <div className="table-scroll"><table className="movement-table"><thead><tr><th>Movimiento</th><th>Fecha</th><th>Estado</th><th className="number-cell">Monto</th><th>Acción</th></tr></thead><tbody>{ordered.map((item) => <tr key={item.transactionId}>
+            <td><div className="table-description"><span className={`transaction-mark small-mark ${item.type === 'income' ? 'mark-income' : 'mark-expense'}`}>{item.type === 'income' ? <IconArrowUpRight size={15} stroke={1.8} /> : <IconArrowDownRight size={15} stroke={1.8} />}</span><span><strong>{item.description || item.category || 'Movimiento'}</strong><small>{item.category || 'Sin categoría'} · {item.paymentMethod || 'pago'}{item.cardId ? ` · ${cards.find((card) => card.cardId === item.cardId)?.name || 'Tarjeta'}` : ''}</small>{item.receiptId && <span className="receipt-link-actions"><button className="text-button receipt-view-link" type="button" onClick={() => openReceipt(item.receiptId, { fileName: item.receiptFileName || 'comprobante', type: item.receiptType || item.type })}>Abrir archivo</button><button className="text-button receipt-view-link" type="button" onClick={() => openReceipt(item.receiptId, { download: true, fileName: item.receiptFileName || 'comprobante', type: item.receiptType || item.type })}>Descargar</button><button className="text-button receipt-view-link" type="button" onClick={() => removeReceipt(item.receiptId, item.receiptType || item.type)}>Quitar</button></span>}</span></div></td>
             <td>{item.date || '—'}</td><td><span className={`status-pill ${item.status === 'planned' ? 'status-planned' : 'status-actual'}`}>{item.status === 'planned' ? 'Previsto' : 'Realizado'}</span></td><td className={`number-cell ${item.type === 'income' ? 'amount-income' : ''}`}>{item.type === 'income' ? '+' : '−'}{money.format(amountOf(item))}</td><td>{item.status === 'planned' ? <div><button className="text-button" type="button" onClick={() => markAsExecuted(item)} disabled={Boolean(executingId)}>{executingId === item.transactionId ? 'Actualizando…' : 'Marcar realizado'}</button>{item.cardId && <small>{cards.find((card) => card.cardId === item.cardId)?.name || 'Tarjeta'}</small>}</div> : item.cardId ? cards.find((card) => card.cardId === item.cardId)?.name || 'Tarjeta' : '—'}</td>
           </tr>)}</tbody></table></div>}
         </article>

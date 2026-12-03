@@ -119,6 +119,11 @@ def save_budget(payload, user_id):
 
 
 def handler(event, context):
+    if os.environ.get("DATABASE_MODE", "DYNAMODB").strip().upper() == "AURORA":
+        from aurora_budgets import handler as aurora_handler
+
+        return aurora_handler(event, context)
+
     try:
         user_id = authenticated_user_id(event)
         if not user_id:

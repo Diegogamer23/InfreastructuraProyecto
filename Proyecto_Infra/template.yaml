@@ -1,28 +1,32 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
-  Finanzas Claras: movimientos y comprobantes privados de gasto e ingreso en S3,
-  acceso Cognito y API HTTP con Lambda y DynamoDB.
+  Finanzas Claras: API autenticada y comprobantes privados; conserva datos durante una migración gradual a PostgreSQL relacional.
 
 Metadata:
   AWSToolsMetrics:
     AWSAgentToolkit: aws-cloudformation@3
   com.aws.cloudformation.Context:
     arch: >-
-      React/CloudFront ejecuta OCR local; HTTP API/JWT -> Lambda/DynamoDB y S3 privado
-      para comprobantes de gastos e ingresos.
+      React/CloudFront ejecuta OCR local; HTTP API/JWT -> Lambda y S3 privado.
+      DatabaseMode conserva DynamoDB por defecto; permite migrar y revertir con Aurora PostgreSQL.
     must:
       - La identidad de usuario proviene del claim sub validado por Cognito.
-      - Conservar nombres físicos y recursos persistentes; no reemplazar tablas, Cognito ni GoalsTable externa.
+      - Conservar tablas DynamoDB, Cognito y adjuntos; no reemplazar recursos persistentes ni GoalsTable externa.
       - Mantener adjuntos privados, cifrados y limitados al prefijo individual del usuario.
       - Las cargas pendientes expiran a los 30 días; los adjuntos asociados permanecen hasta que el usuario los quite.
+      - No cambiar DatabaseMode a AURORA hasta completar y verificar el backfill; conservar DynamoDB como respaldo.
+      - Antes de migrar o restaurar, pausar escrituras y obtener confirmación explícita de la operación.
+      - Aurora se crea solo cuando EnableAuroraDatabase=true; usar la configuración Express del Free Plan y nunca actualizar el plan.
     ref:
       - Proyecto_Infra/README.md
       - Proyecto_Infra/receipt-import.md
+      - Proyecto_Infra/relational-migration.md
   FinanzasClaras:
     Architecture: >-
       React se sirve desde S3 mediante CloudFront. Gastos y nómina admiten archivos
-      privados. React procesa tickets con OCR en el dispositivo. Las rutas de la
-      aplicación validan JWT de Cognito.
+      privados. React lee tickets y nómina con OCR en el dispositivo. Las rutas
+      validan JWT de Cognito; las Lambdas usan DynamoDB hasta verificar la migración,
+      después podrán usar Aurora PostgreSQL con autenticación IAM y TLS.
     ReceiptFlow: >-
       El navegador carga comprobantes pendientes a S3 con URL prefirmada; Lambda los
       mueve a receipts/ o income-documents/ al guardar el movimiento. Las cargas
@@ -33,12 +37,53 @@ Metadata:
       - El bucket de comprobantes bloquea acceso público, cifra en reposo y exige HTTPS.
       - Los permisos Lambda se limitan a los prefijos privados de comprobantes.
       - Las URL prefirmadas duran cinco minutos y el navegador no contiene credenciales AWS.
+      - La app se conecta a Aurora con un token IAM temporal y TLS verificado; no se guarda una contraseña de base de datos.
 
 Parameters:
   WebAppOrigin:
     Type: String
     Default: "https://d32bc7tq7qvtgu.cloudfront.net"
     Description: "Origen HTTPS autorizado para el sitio React"
+  DatabaseMode:
+    Type: String
+    Default: DYNAMODB
+    AllowedValues:
+      - DYNAMODB
+      - AURORA
+    Description: "Base activa. Mantén DYNAMODB durante el backfill y usa AURORA solo después de verificarlo."
+  EnableAuroraDatabase:
+    Type: String
+    Default: "false"
+    AllowedValues:
+      - "true"
+      - "false"
+    Description: "Crea Aurora PostgreSQL Express. Puede consumir créditos del Free Plan; desactivado por defecto."
+  EnableMigrationRunner:
+    Type: String
+    Default: "false"
+    AllowedValues:
+      - "true"
+      - "false"
+    Description: "Crea una Lambda privada, invocable solo desde AWS CLI, para copiar y verificar los datos."
+
+Rules:
+  AuroraMustExistBeforeCutover:
+    RuleCondition: !Equals [!Ref DatabaseMode, AURORA]
+    Assertions:
+      - Assert: !Equals [!Ref EnableAuroraDatabase, "true"]
+        AssertDescription: "Activa EnableAuroraDatabase antes de elegir AURORA."
+  MigrationRunnerRequiresAurora:
+    RuleCondition: !Equals [!Ref EnableMigrationRunner, "true"]
+    Assertions:
+      - Assert: !Equals [!Ref EnableAuroraDatabase, "true"]
+        AssertDescription: "El ejecutor de migración requiere Aurora."
+
+Conditions:
+  UseDynamoDatabase: !Equals [!Ref DatabaseMode, DYNAMODB]
+  UseAuroraDatabase: !Equals [!Ref DatabaseMode, AURORA]
+  HasAuroraDatabase: !Equals [!Ref EnableAuroraDatabase, "true"]
+  RunDatabaseMigration: !Equals [!Ref EnableMigrationRunner, "true"]
+
 Resources:
   ReceiptsBucket:
     Type: AWS::S3::Bucket
@@ -159,6 +204,34 @@ Resources:
           KeyType: RANGE
       BillingMode: PAY_PER_REQUEST
 
+  AuroraDatabase:
+    Type: AWS::RDS::DBCluster
+    Condition: HasAuroraDatabase
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: >-
+          Base PostgreSQL relacional opcional para usuarios, tarjetas, movimientos y presupuestos;
+          Express evita administrar una VPC y habilita IAM de base de datos en el Free Plan.
+        must:
+          - Crear solo con consentimiento explícito y conservar dentro de los topes del Free Plan.
+          - No cambiar la aplicación a Aurora hasta que el backfill se verifique.
+          - Retener la base y protegerla contra eliminación accidental; no almacenar contraseñas.
+        mutable: review-required
+    Properties:
+      DBClusterIdentifier: !Sub "${AWS::StackName}-aurora-pg"
+      Engine: aurora-postgresql
+      WithExpressConfiguration: true
+      EnableIAMDatabaseAuthentication: true
+      DeletionProtection: true
+      CopyTagsToSnapshot: true
+      Tags:
+        - Key: Project
+          Value: FinanzasClaras
+        - Key: Purpose
+          Value: RelationalData
+
   CardsFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     DeletionPolicy: Retain
@@ -218,17 +291,41 @@ Resources:
       ManagedPolicyArns:
         - !Ref CardsFunctionLoggingPolicy
       Policies:
-        - PolicyName: CardsFunctionCardsTableAccess
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - dynamodb:GetItem
-                  - dynamodb:PutItem
-                  - dynamodb:Query
-                  - dynamodb:UpdateItem
-                Resource: !GetAtt CardsTable.Arn
+        - !If
+          - UseDynamoDatabase
+          - PolicyName: CardsFunctionCardsTableAccess
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                    - dynamodb:PutItem
+                    - dynamodb:Query
+                    - dynamodb:UpdateItem
+                  Resource: !GetAtt CardsTable.Arn
+          - !Ref AWS::NoValue
+
+  CardsAuroraAccessPolicy:
+    Type: AWS::IAM::Policy
+    Condition: UseAuroraDatabase
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: permite a CardsFunction conectarse como usuario restringido con IAM authentication.
+        must:
+          - limitar la conexión al usuario finanzas_app de esta base
+          - no permitir permisos SQL de administración a la Lambda
+        mutable: change-with-constraints
+    Properties:
+      PolicyName: CardsFunctionAuroraAccess
+      Roles:
+        - !Ref CardsLambdaExecutionRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: rds-db:connect
+            Resource: !Sub "arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:${AuroraDatabase.DBClusterResourceId}/finanzas_app"
 
   DemoFunctionLogGroup:
     Type: AWS::Logs::LogGroup
@@ -254,20 +351,10 @@ Resources:
               Service: lambda.amazonaws.com
             Action: sts:AssumeRole
       Policies:
-        - PolicyName: DemoFunctionLimitedAccess
+        - PolicyName: DemoFunctionReceiptsAndLogs
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
-              - Effect: Allow
-                Action:
-                  - dynamodb:PutItem
-                  - dynamodb:Query
-                  - dynamodb:UpdateItem
-                Resource: !GetAtt TransactionsTable.Arn
-              - Effect: Allow
-                Action:
-                  - dynamodb:GetItem
-                Resource: !GetAtt CardsTable.Arn
               - Effect: Allow
                 Action:
                   - s3:GetObject
@@ -294,6 +381,44 @@ Resources:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Resource: !Sub "${DemoFunctionLogGroup.Arn}:*"
+        - !If
+          - UseDynamoDatabase
+          - PolicyName: DemoFunctionDynamoDbAccess
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:PutItem
+                    - dynamodb:Query
+                    - dynamodb:UpdateItem
+                  Resource: !GetAtt TransactionsTable.Arn
+                - Effect: Allow
+                  Action:
+                    - dynamodb:GetItem
+                  Resource: !GetAtt CardsTable.Arn
+          - !Ref AWS::NoValue
+
+  TransactionsAuroraAccessPolicy:
+    Type: AWS::IAM::Policy
+    Condition: UseAuroraDatabase
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: permite a DemoFunction conectarse a PostgreSQL como usuario de aplicación.
+        must:
+          - mantener S3 privado para recibos y restringir SQL a finanzas_app
+          - no conceder rds-db:connect al navegador ni a API Gateway
+        mutable: change-with-constraints
+    Properties:
+      PolicyName: TransactionsFunctionAuroraAccess
+      Roles:
+        - !Ref LambdaExecutionRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: rds-db:connect
+            Resource: !Sub "arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:${AuroraDatabase.DBClusterResourceId}/finanzas_app"
 
   DemoFunction:
     Type: AWS::Lambda::Function
@@ -311,7 +436,11 @@ Resources:
           TABLE_NAME: !Ref TransactionsTable
           CARDS_TABLE_NAME: !Ref CardsTable
           RECEIPTS_BUCKET_NAME: !Ref ReceiptsBucket
-      Code: ../backend/src/transactions
+          DATABASE_MODE: !Ref DatabaseMode
+          AURORA_HOST: !If [HasAuroraDatabase, !GetAtt AuroraDatabase.Endpoint.Address, ""]
+          AURORA_DATABASE: postgres
+          AURORA_APP_USER: finanzas_app
+      Code: ../backend/build/transactions
 
   CardsFunction:
     Type: AWS::Lambda::Function
@@ -329,7 +458,11 @@ Resources:
       Environment:
         Variables:
           CARDS_TABLE_NAME: !Ref CardsTable
-      Code: ../backend/src/cards
+          DATABASE_MODE: !Ref DatabaseMode
+          AURORA_HOST: !If [HasAuroraDatabase, !GetAtt AuroraDatabase.Endpoint.Address, ""]
+          AURORA_DATABASE: postgres
+          AURORA_APP_USER: finanzas_app
+      Code: ../backend/build/cards
 
   TransactionsHttpApi:
     Type: AWS::ApiGatewayV2::Api
@@ -610,20 +743,48 @@ Resources:
               Service: lambda.amazonaws.com
             Action: sts:AssumeRole
       Policies:
-        - PolicyName: BudgetsFunctionLimitedAccess
+        - !If
+          - UseDynamoDatabase
+          - PolicyName: BudgetsFunctionDynamoDbAccess
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - dynamodb:PutItem
+                    - dynamodb:Query
+                  Resource: !GetAtt BudgetsTable.Arn
+          - !Ref AWS::NoValue
+        - PolicyName: BudgetsFunctionLogs
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
               - Effect: Allow
                 Action:
-                  - dynamodb:PutItem
-                  - dynamodb:Query
-                Resource: !GetAtt BudgetsTable.Arn
-              - Effect: Allow
-                Action:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Resource: !Sub "${BudgetsFunctionLogGroup.Arn}:*"
+
+  BudgetsAuroraAccessPolicy:
+    Type: AWS::IAM::Policy
+    Condition: UseAuroraDatabase
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: permite a BudgetsFunction conectarse a PostgreSQL como usuario de aplicación.
+        must:
+          - limitar la conexión al usuario finanzas_app de esta base
+          - no conceder permisos SQL de administración a la Lambda
+        mutable: change-with-constraints
+    Properties:
+      PolicyName: BudgetsFunctionAuroraAccess
+      Roles:
+        - !Ref BudgetsLambdaExecutionRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: rds-db:connect
+            Resource: !Sub "arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:${AuroraDatabase.DBClusterResourceId}/finanzas_app"
 
   BudgetsFunctionLogGroup:
     Type: AWS::Logs::LogGroup
@@ -645,7 +806,91 @@ Resources:
       Environment:
         Variables:
           BUDGETS_TABLE_NAME: !Ref BudgetsTable
-      Code: ../backend/src/budgets
+          DATABASE_MODE: !Ref DatabaseMode
+          AURORA_HOST: !If [HasAuroraDatabase, !GetAtt AuroraDatabase.Endpoint.Address, ""]
+          AURORA_DATABASE: postgres
+          AURORA_APP_USER: finanzas_app
+      Code: ../backend/build/budgets
+
+  DatabaseMigrationLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: RunDatabaseMigration
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-DatabaseMigration"
+      RetentionInDays: 7
+
+  DatabaseMigrationRole:
+    Type: AWS::IAM::Role
+    Condition: RunDatabaseMigration
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: permite copiar una vez los datos desde DynamoDB y crear el esquema relacional.
+        must:
+          - invocación manual; no tiene ruta pública en API Gateway
+          - leer DynamoDB para migrar a Aurora y escribir en DynamoDB solo al restaurar desde Aurora
+          - no eliminar datos de DynamoDB ni de Aurora
+        mutable: change-with-constraints
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: DatabaseMigrationReadAndLogs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:Scan
+                  - dynamodb:PutItem
+                Resource:
+                  - !GetAtt TransactionsTable.Arn
+                  - !GetAtt CardsTable.Arn
+                  - !GetAtt BudgetsTable.Arn
+              - Effect: Allow
+                Action: rds-db:connect
+                Resource: !Sub "arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:${AuroraDatabase.DBClusterResourceId}/postgres"
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "${DatabaseMigrationLogGroup.Arn}:*"
+
+  DatabaseMigrationFunction:
+    Type: AWS::Lambda::Function
+    Condition: RunDatabaseMigration
+    DependsOn:
+      - DatabaseMigrationLogGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: copia y compara los registros con clave de usuario sin imprimir datos financieros.
+        must:
+          - solo aceptar la invocación directa confirmada con MIGRAR
+          - migrar tarjetas y presupuestos antes de movimientos para respetar claves foráneas
+          - conservar las tablas DynamoDB originales y devolver conteos de verificación
+        mutable: change-with-constraints
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-DatabaseMigration"
+      Runtime: python3.12
+      Handler: aurora_migration.handler
+      Role: !GetAtt DatabaseMigrationRole.Arn
+      Timeout: 300
+      MemorySize: 512
+      Environment:
+        Variables:
+          TRANSACTIONS_TABLE_NAME: !Ref TransactionsTable
+          CARDS_TABLE_NAME: !Ref CardsTable
+          BUDGETS_TABLE_NAME: !Ref BudgetsTable
+          AURORA_HOST: !GetAtt AuroraDatabase.Endpoint.Address
+          AURORA_DATABASE: postgres
+          AURORA_ADMIN_USER: postgres
+      Code: ../backend/build/migration
 
   BudgetsApiInvokeLambdaPermission:
     Type: AWS::Lambda::Permission
@@ -754,3 +999,17 @@ Outputs:
   CognitoIssuerUrl:
     Description: "Emisor de tokens para el autorizador JWT de API Gateway"
     Value: !Sub "https://cognito-idp.${AWS::Region}.amazonaws.com/${FinanceUserPool}"
+
+  DatabaseMode:
+    Description: "Base configurada para las Lambdas de la aplicación"
+    Value: !Ref DatabaseMode
+
+  AuroraEndpoint:
+    Condition: HasAuroraDatabase
+    Description: "Endpoint del clúster Aurora PostgreSQL Express"
+    Value: !GetAtt AuroraDatabase.Endpoint.Address
+
+  DatabaseMigrationFunctionName:
+    Condition: RunDatabaseMigration
+    Description: "Lambda privada para copiar datos; no expone ruta HTTP"
+    Value: !Ref DatabaseMigrationFunction

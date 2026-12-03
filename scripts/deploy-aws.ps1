@@ -107,6 +107,12 @@ function Invoke-BackendChecks {
     if ($LASTEXITCODE -ne 0) { throw "cfn-lint encontró errores bloqueantes." }
 }
 
+function Build-LambdaPackages {
+    $builderPath = Join-Path $PSScriptRoot "build-lambda.ps1"
+    & $builderPath
+    if ($LASTEXITCODE -ne 0) { throw "No se pudieron preparar los paquetes Lambda." }
+}
+
 function Get-ChangeSet {
     param([string]$Name)
     return Invoke-AwsJson -Arguments @(
@@ -226,6 +232,7 @@ try {
 
     Set-FrontendEnvironment -Stack $stack
     Invoke-FrontendChecks
+    Build-LambdaPackages
     Invoke-AwsCli -Arguments @(
         "cloudformation", "package", "--template-file", $templatePath,
         "--s3-bucket", $ArtifactBucket, "--s3-prefix", $s3Prefix,
@@ -245,7 +252,7 @@ try {
     $templateBodyFile = "file://$((Resolve-Path $packagedTemplate).Path)"
     $previousParameterKeys = @($stack.Parameters | ForEach-Object { $_.ParameterKey })
     $previousParameters = @()
-    foreach ($parameterKey in @("WebAppOrigin")) {
+    foreach ($parameterKey in @("WebAppOrigin", "DatabaseMode", "EnableAuroraDatabase", "EnableMigrationRunner")) {
         if ($previousParameterKeys -contains $parameterKey) {
             $previousParameters += "ParameterKey=$parameterKey,UsePreviousValue=true"
         }

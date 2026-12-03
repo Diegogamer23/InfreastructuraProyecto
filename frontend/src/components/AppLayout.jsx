@@ -1,11 +1,19 @@
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
+import {
+  IconArrowsExchange,
+  IconChartBar,
+  IconCreditCard,
+  IconLayoutDashboard,
+  IconLogout,
+  IconSparkles,
+} from '@tabler/icons-react'
 import { useAuth } from '../auth/useAuth.js'
 
 const navigation = [
-  { to: '/app/dashboard', label: 'Resumen', icon: '⌂' },
-  { to: '/app/movements', label: 'Movimientos', icon: '↕' },
-  { to: '/app/budgets', label: 'Presupuestos', icon: '◷' },
-  { to: '/app/cards', label: 'Tarjetas', icon: '▤' },
+  { to: '/app/dashboard', label: 'Resumen', icon: IconLayoutDashboard },
+  { to: '/app/movements', label: 'Movimientos', icon: IconArrowsExchange },
+  { to: '/app/budgets', label: 'Presupuestos', icon: IconChartBar },
+  { to: '/app/cards', label: 'Tarjetas', icon: IconCreditCard },
 ]
 
 export default function AppLayout() {
@@ -33,16 +41,16 @@ export default function AppLayout() {
               to={item.to}
               className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
             >
-              <span className="nav-icon" aria-hidden="true">{item.icon}</span>
+              <span className="nav-icon" aria-hidden="true"><item.icon size={19} stroke={1.8} /></span>
               {item.label}
             </NavLink>
           ))}
         </nav>
 
         <div className="sidebar-note">
-          <span className="note-icon">✦</span>
-          <strong>Un paso a la vez</strong>
-          <p>Registrar tus decisiones ayuda a ver hacia dónde va tu dinero.</p>
+          <span className="note-icon"><IconSparkles size={17} stroke={1.8} /></span>
+          <strong>Tu dinero, más claro</strong>
+          <p>Registra ingresos y gastos para entender mejor tus decisiones.</p>
         </div>
 
         <div className="sidebar-user">
@@ -55,7 +63,7 @@ export default function AppLayout() {
             title="Cerrar sesión"
             aria-label="Cerrar sesión"
           >
-            ↪
+            <IconLogout size={18} stroke={1.8} />
           </button>
         </div>
       </aside>

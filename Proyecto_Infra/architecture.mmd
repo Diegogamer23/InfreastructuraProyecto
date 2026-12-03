@@ -8,9 +8,11 @@ flowchart LR
     Tx[Lambda DemoFunction: movimientos y comprobantes]
     Cards[Lambda CardsFunction: tarjetas]
     Budgets[Lambda BudgetsFunction: presupuestos]
-    TxDB[(DynamoDB TransactionsTable)]
-    CardsDB[(DynamoDB CardsTable)]
-    BudgetsDB[(DynamoDB BudgetsTable)]
+    TxDB[(DynamoDB TransactionsTable actual)]
+    CardsDB[(DynamoDB CardsTable actual)]
+    BudgetsDB[(DynamoDB BudgetsTable actual)]
+    Migration[Lambda privada de migración]
+    Aurora[(Aurora PostgreSQL destino preparado)]
     Files[(S3 privado: comprobantes ligados)]
     IAM[IAM: roles de servicio]
     Logs[CloudWatch Logs: retención 7 días]
@@ -29,6 +31,14 @@ flowchart LR
     Tx --> TxDB
     Cards --> CardsDB
     Budgets --> BudgetsDB
+    TxDB -. origen y restauración .-> Migration
+    CardsDB -. origen y restauración .-> Migration
+    BudgetsDB -. origen y restauración .-> Migration
+    Migration -. copia verificada .-> Aurora
+    Aurora -. origen de restauración .-> Migration
+    Tx -. después de cambiar DatabaseMode .-> Aurora
+    Cards -. después de cambiar DatabaseMode .-> Aurora
+    Budgets -. después de cambiar DatabaseMode .-> Aurora
 
     Browser -->|foto de gasto| OCR
     OCR -->|datos sugeridos que la persona revisa| Browser
@@ -46,5 +56,6 @@ flowchart LR
     Stack -. crea o actualiza .-> Tx
     Stack -. crea o actualiza .-> Files
     Stack -. crea o actualiza .-> TxDB
+    Stack -. crea Aurora solo al habilitar el parámetro .-> Aurora
     Hosting[El bucket del sitio y CloudFront se publican por separado]
     Stack -. no administra .-> Hosting

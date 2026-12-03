@@ -15,7 +15,11 @@ Las funciones usan Python 3.12 y el handler `handler.handler`. API Gateway valid
 
 `receipt_service.py` emite cargas prefirmadas de cinco minutos, limitadas a JPG, PNG y PDF de 10 MB o menos. Los adjuntos comienzan en `pending-attachments/{userId}/`. Al guardar el movimiento, Lambda los valida, registra el movimiento y pasa el archivo a `receipts/{userId}/` o `income-documents/{userId}/`. Si la copia falla, elimina el movimiento recién creado y conserva el archivo pendiente para volver a intentarlo. Los adjuntos asociados permanecen hasta que el usuario los quite.
 
-La app lee tickets de gasto con OCR local; el backend no llama a Textract ni procesa PDFs de nómina. Las cargas no asociadas expiran a los 30 días. Las URLs para abrir o descargar el documento duran cinco minutos y se firman únicamente después de comprobar la identidad y el prefijo del usuario.
+La app lee tickets y nómina con OCR local; para nómina solo sugiere un neto explícito y una fecha reconocida, y la persona revisa el borrador. El archivo de ingreso se conserva en `income-documents/{userId}/`. El backend no llama a Textract. Las cargas no asociadas expiran a los 30 días. Las URLs para abrir o descargar el documento duran cinco minutos y se firman únicamente después de comprobar la identidad y el prefijo del usuario.
+
+## Modo de base de datos
+
+Los handlers admiten `DATABASE_MODE=DYNAMODB` o `DATABASE_MODE=AURORA`. La pila desplegada debe continuar en DynamoDB hasta completar el backfill. En Aurora PostgreSQL, las funciones se conectan usando token IAM temporal, TLS y el usuario SQL restringido `finanzas_app`; no hay contraseñas SQL en el repositorio. `aurora_migration.py` es una Lambda privada para copiar o restaurar los datos. Su uso, fases, verificación y límites están descritos en [`../Proyecto_Infra/relational-migration.md`](../Proyecto_Infra/relational-migration.md).
 
 ## Recursos persistentes y costos
 

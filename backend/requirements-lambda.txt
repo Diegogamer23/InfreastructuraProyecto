@@ -1,0 +1,4 @@
+# Pure-Python PostgreSQL driver plus a current CA bundle for verified TLS.
+pg8000==1.31.7
+certifi==2026.11.20
+python-dateutil==2.9.0.post0
