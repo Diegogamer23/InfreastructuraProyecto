@@ -242,6 +242,13 @@ Resources:
     Type: AWS::IAM::Role
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: permite a CardsFunction leer, guardar, listar y actualizar el estado de las tarjetas de la cuenta.
+        must:
+          - limitar las operaciones a CardsTable
+          - conservar el acceso por userId y no conceder permisos de escritura a tablas ajenas
+        mutable: change-with-constraints
     Properties:
       RoleName: "Proyectoinfrainicial-CardsFunction-role-3luc90t9"
       Path: /service-role/
@@ -667,6 +674,13 @@ Resources:
 
   UpdateCardActiveRoute:
     Type: AWS::ApiGatewayV2::Route
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: permite activar o desactivar una tarjeta propia sin borrar su historial.
+        must:
+          - exigir el JWT de Cognito
+          - dirigir la ruta a CardsIntegration
+        mutable: change-with-constraints
     Properties:
       ApiId: !Ref TransactionsHttpApi
       RouteKey: "PATCH /cards/{cardId}"
@@ -721,6 +735,12 @@ Resources:
       - GetCardsRoute
       - CreateCardRoute
       - UpdateCardActiveRoute
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: despliega automáticamente las rutas cuando CloudFormation actualiza la API.
+        must:
+          - mantener dependencias explícitas con las rutas de usuario y webhook
+        mutable: change-with-constraints
     Properties:
       ApiId: !Ref TransactionsHttpApi
       StageName: "$default"
@@ -780,6 +800,12 @@ Resources:
 
   CardsApiInvokePermissionPatch:
     Type: AWS::Lambda::Permission
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: autoriza a esta API HTTP a invocar la ruta PATCH de tarjetas.
+        must:
+          - limitar el origen a la API, método PATCH y ruta de tarjeta
+        mutable: change-with-constraints
     Properties:
       FunctionName: !Ref CardsFunction
       Action: lambda:InvokeFunction

@@ -2,7 +2,7 @@
 
 ## Cambios de esta entrega
 
-La plantilla añade soporte para comprobantes privados y persistentes de gastos e ingresos, además de una bandeja opcional de tickets desde Telegram. Estos cambios **aún no están desplegados**: la sesión AWS CLI del entorno caducó y no se actualizó la pila. El frontend requiere publicación aparte en S3/CloudFront. No se ha comprobado el flujo completo con una cuenta Cognito real ni con un bot real.
+La plantilla añade soporte para comprobantes privados y persistentes de gastos e ingresos, además de una bandeja opcional de tickets desde Telegram. Los cambios recientes **aún no están desplegados**. La verificación de hoy encontró AWS CLI instalada, pero sin una sesión autenticada; por eso no se actualizó la pila ni se publicó el frontend. Tampoco se ha comprobado el flujo completo con una cuenta Cognito real ni con un bot real.
 
 En el código de esta revisión se añadieron la ruta autenticada `PATCH /transactions/{transactionId}` para ejecutar un movimiento previsto, la validación de que una tarjeta asociada pertenezca al usuario autenticado y `PATCH /cards/{cardId}` para activar o desactivar una tarjeta propia. Las tarjetas pueden ser de crédito o débito; las de débito no requieren límite o días de pago. Desactivarlas conserva el historial y evita asociarlas a movimientos nuevos. El reporte mensual por tarjeta y la proyección aritmética se calculan en el frontend y no crean recursos AWS nuevos. **No se implementan avisos ni recordatorios**, de acuerdo con el alcance aprobado. Estos cambios requieren despliegue y verificación en una cuenta real.
 
@@ -53,17 +53,20 @@ Webhook público con validación propia:
 
 ## Preparar y desplegar
 
-1. Autentica AWS CLI y confirma la identidad y región `us-east-1`.
-2. Usa un bucket privado existente para empaquetar funciones. Desde la raíz del repositorio:
+El script `scripts/deploy-aws.ps1` comprueba que la rama `main` esté limpia, revisa pruebas de backend y frontend, valida CloudFormation, empaqueta las Lambdas y prepara un change set. **La primera ejecución solo prepara el plan; no actualiza AWS.** También usa las salidas actuales de la pila para generar `.env.production.local`, que está excluido de Git.
+
+1. Autentica AWS CLI y ejecuta desde la raíz del repositorio:
 
 ```powershell
-$artifactBucket = "BUCKET_PRIVADO_DE_ARTEFACTOS"
-aws cloudformation package --template-file Proyecto_Infra/template.yaml --s3-bucket $artifactBucket --s3-prefix finanzas-claras/lambda --output-template-file Proyecto_Infra/template.packaged.yaml --region us-east-1
+aws login
+.\scripts\deploy-aws.ps1
 ```
 
-3. Revisa la plantilla empaquetada y el change set. Despliega únicamente si los cambios son esperados y se conserva `CAPABILITY_NAMED_IAM`.
-4. Publica el frontend actualizado en el bucket del sitio e invalida `/*` en CloudFront.
-5. Para activar Telegram, configura `TelegramBotUsername`, crea el bot en BotFather, y guarda el token y un secreto aleatorio en los parámetros SSM SecureString indicados en [`telegram-import.md`](telegram-import.md). Ejecuta `scripts/register-telegram-webhook.ps1` después del despliegue.
+2. Revisa la tabla de recursos que imprime el script. Si contiene solo cambios esperados y no muestra reemplazos o eliminaciones, ejecuta la instrucción que imprime, con `-ExecuteChangeSetName <nombre> -PublishFrontend`. El script vuelve a mostrar el plan, pide escribir `APLICAR`, espera que CloudFormation termine y luego publica `frontend/dist` en S3 e invalida CloudFront. Si encuentra eliminaciones o reemplazos, se detiene.
+
+Los valores predeterminados corresponden al último despliegue documentado. Si cambia la cuenta, el nombre de pila, los buckets o la distribución, se pueden sustituir con `-StackName`, `-ArtifactBucket`, `-SiteBucket` y `-DistributionId`. La sincronización del frontend no usa `--delete`, para conservar los archivos estáticos existentes.
+
+Para activar Telegram, configura `TelegramBotUsername`, crea el bot en BotFather, y guarda el token y un secreto aleatorio en los parámetros SSM SecureString indicados en [`telegram-import.md`](telegram-import.md). Ejecuta `scripts/register-telegram-webhook.ps1` después del despliegue.
 
 No se requieren permisos para Textract. No compartas por chat los secretos del bot; ingrésalos en SSM Parameter Store. No incluyas secretos en commit ni en el frontend.
 
