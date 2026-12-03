@@ -56,6 +56,12 @@ export function createTransaction(transaction) {
   })
 }
 
+export function executePlannedTransaction(transactionId) {
+  return apiRequest(`/transactions/${encodeURIComponent(transactionId)}`, {
+    method: 'PATCH',
+  })
+}
+
 export function createReceiptUpload(file, type = 'expense') {
   return apiRequest('/receipts/upload-url', {
     method: 'POST',

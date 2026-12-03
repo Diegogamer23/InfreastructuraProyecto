@@ -5,8 +5,10 @@ import {
   createTransaction,
   deleteReceipt,
   deleteTelegramImport,
+  executePlannedTransaction,
   getReceiptUrl,
   getTelegramStatus,
+  listCards,
   listTelegramImports,
   unlinkTelegramAccount,
   uploadReceiptFile,
@@ -62,6 +64,9 @@ export default function MovementsPage() {
   const [telegramBusy, setTelegramBusy] = useState(false)
   const [telegramMessage, setTelegramMessage] = useState('')
   const [telegramImportId, setTelegramImportId] = useState('')
+  const [cards, setCards] = useState([])
+  const [cardsError, setCardsError] = useState('')
+  const [executingId, setExecutingId] = useState('')
   const cameraInput = useRef(null)
   const fileInput = useRef(null)
   const sharedReceiptHandled = useRef(false)
@@ -195,6 +200,18 @@ export default function MovementsPage() {
     return () => { active = false }
   }, [])
 
+  useEffect(() => {
+    let active = true
+    listCards()
+      .then((rows) => {
+        if (active) setCards(rows)
+      })
+      .catch((requestError) => {
+        if (active) setCardsError(requestError.message || 'No se pudieron cargar tus tarjetas.')
+      })
+    return () => { active = false }
+  }, [])
+
   function handleReceiptChange(event) {
     const file = event.target.files?.[0]
     event.target.value = ''
@@ -315,6 +332,7 @@ export default function MovementsPage() {
         ...form,
         amount: amount.toFixed(2),
         ...(tax !== null ? { tax: tax.toFixed(2) } : {}),
+        ...(form.cardId ? { cardId: form.cardId } : {}),
         ...(receiptId ? { receiptId } : {}),
         ...(receiptId && receiptFileName ? { receiptFileName } : {}),
       })
@@ -331,7 +349,7 @@ export default function MovementsPage() {
       setNotice(receiptId
         ? `${form.type === 'income' ? 'Ingreso guardado con su comprobante.' : 'Gasto guardado con su ticket.'}${attachmentNotice}`
         : 'Movimiento guardado y consultado desde tu cuenta.')
-      setForm((current) => ({ ...current, amount: '', tax: '', description: '', date: today }))
+      setForm((current) => ({ ...current, amount: '', tax: '', description: '', date: today, cardId: '' }))
       setReceiptId('')
       setReceiptFileName('')
       setReceiptMessage('')
@@ -340,6 +358,22 @@ export default function MovementsPage() {
       setFormError(requestError.message || 'No se pudo guardar el movimiento.')
     } finally {
       setSaving(false)
+    }
+  }
+
+  async function markAsExecuted(transaction) {
+    if (!window.confirm(`¿Marcar “${transaction.description || transaction.category || 'este movimiento'}” como realizado?`)) return
+    setExecutingId(transaction.transactionId)
+    setFormError('')
+    setNotice('')
+    try {
+      await executePlannedTransaction(transaction.transactionId)
+      await refresh()
+      setNotice('Movimiento marcado como realizado.')
+    } catch (requestError) {
+      setFormError(requestError.message || 'No se pudo actualizar el movimiento previsto.')
+    } finally {
+      setExecutingId('')
     }
   }
 
@@ -422,6 +456,8 @@ export default function MovementsPage() {
               <label className="field"><span>Estado</span><select value={form.status} onChange={(event) => update('status', event.target.value)}><option value="actual">Realizado</option><option value="planned">Previsto</option></select></label>
               <label className="field"><span>Forma de pago</span><select value={form.paymentMethod} onChange={(event) => update('paymentMethod', event.target.value)} required><option value="">Selecciona una forma de pago</option><option value="cash">Efectivo</option><option value="debit">Débito</option><option value="credit">Crédito</option><option value="transfer">Transferencia</option></select></label>
             </div>
+            <label className="field"><span>Tarjeta relacionada <small>(opcional)</small></span><select value={form.cardId || ''} onChange={(event) => update('cardId', event.target.value)}><option value="">Sin tarjeta asociada</option>{cards.map((card) => <option key={card.cardId} value={card.cardId}>{card.name} · {card.issuer}</option>)}</select></label>
+            {cardsError && <p className="receipt-help">{cardsError} Puedes registrar el movimiento sin asociar tarjeta.</p>}
             <label className="field"><span>Descripción <small>(opcional)</small></span><input maxLength="200" value={form.description} onChange={(event) => update('description', event.target.value)} placeholder="Ej. Supermercado de la semana" /></label>
             <button className="button button-primary button-full" type="submit" disabled={saving || receiptBusy}>{saving ? 'Guardando…' : receiptBusy ? 'Leyendo ticket…' : 'Guardar movimiento'}</button>
           </form>
@@ -430,9 +466,9 @@ export default function MovementsPage() {
         <article className="panel movement-history-panel">
           <div className="panel-heading"><div><h2>Historial</h2><p>Hasta los últimos 100 movimientos</p></div><button className="icon-button" type="button" onClick={() => refresh().catch(() => {})} aria-label="Actualizar historial">↻</button></div>
           {error && <div className="alert alert-error" role="alert">{error}</div>}
-          {loading ? <p className="empty-state">Cargando movimientos…</p> : ordered.length === 0 ? <div className="empty-state"><div className="empty-mark">↕</div><strong>Aún no hay movimientos</strong><p>Usa el formulario para registrar tu primera entrada o gasto.</p></div> : <div className="table-scroll"><table className="movement-table"><thead><tr><th>Movimiento</th><th>Fecha</th><th>Estado</th><th className="number-cell">Monto</th></tr></thead><tbody>{ordered.map((item) => <tr key={item.transactionId}>
-            <td><div className="table-description"><span className={`transaction-mark small-mark ${item.type === 'income' ? 'mark-income' : 'mark-expense'}`}>{item.type === 'income' ? '＋' : '−'}</span><span><strong>{item.description || item.category || 'Movimiento'}</strong><small>{item.category || 'Sin categoría'} · {item.paymentMethod || 'pago'}</small>{item.receiptId && <span className="receipt-link-actions"><button className="text-button receipt-view-link" type="button" onClick={() => openReceipt(item.receiptId, { fileName: item.receiptFileName || 'comprobante', type: item.receiptType || item.type })}>Abrir archivo</button><button className="text-button receipt-view-link" type="button" onClick={() => openReceipt(item.receiptId, { download: true, fileName: item.receiptFileName || 'comprobante', type: item.receiptType || item.type })}>Descargar</button><button className="text-button receipt-view-link" type="button" onClick={() => removeReceipt(item.receiptId, item.receiptType || item.type)}>Quitar</button></span>}</span></div></td>
-            <td>{item.date || '—'}</td><td><span className={`status-pill ${item.status === 'planned' ? 'status-planned' : 'status-actual'}`}>{item.status === 'planned' ? 'Previsto' : 'Realizado'}</span></td><td className={`number-cell ${item.type === 'income' ? 'amount-income' : ''}`}>{item.type === 'income' ? '+' : '−'}{money.format(amountOf(item))}</td>
+          {loading ? <p className="empty-state">Cargando movimientos…</p> : ordered.length === 0 ? <div className="empty-state"><div className="empty-mark">↕</div><strong>Aún no hay movimientos</strong><p>Usa el formulario para registrar tu primera entrada o gasto.</p></div> : <div className="table-scroll"><table className="movement-table"><thead><tr><th>Movimiento</th><th>Fecha</th><th>Estado</th><th className="number-cell">Monto</th><th>Acción</th></tr></thead><tbody>{ordered.map((item) => <tr key={item.transactionId}>
+            <td><div className="table-description"><span className={`transaction-mark small-mark ${item.type === 'income' ? 'mark-income' : 'mark-expense'}`}>{item.type === 'income' ? '＋' : '−'}</span><span><strong>{item.description || item.category || 'Movimiento'}</strong><small>{item.category || 'Sin categoría'} · {item.paymentMethod || 'pago'}{item.cardId ? ` · ${cards.find((card) => card.cardId === item.cardId)?.name || 'Tarjeta'}` : ''}</small>{item.receiptId && <span className="receipt-link-actions"><button className="text-button receipt-view-link" type="button" onClick={() => openReceipt(item.receiptId, { fileName: item.receiptFileName || 'comprobante', type: item.receiptType || item.type })}>Abrir archivo</button><button className="text-button receipt-view-link" type="button" onClick={() => openReceipt(item.receiptId, { download: true, fileName: item.receiptFileName || 'comprobante', type: item.receiptType || item.type })}>Descargar</button><button className="text-button receipt-view-link" type="button" onClick={() => removeReceipt(item.receiptId, item.receiptType || item.type)}>Quitar</button></span>}</span></div></td>
+            <td>{item.date || '—'}</td><td><span className={`status-pill ${item.status === 'planned' ? 'status-planned' : 'status-actual'}`}>{item.status === 'planned' ? 'Previsto' : 'Realizado'}</span></td><td className={`number-cell ${item.type === 'income' ? 'amount-income' : ''}`}>{item.type === 'income' ? '+' : '−'}{money.format(amountOf(item))}</td><td>{item.status === 'planned' ? <div><button className="text-button" type="button" onClick={() => markAsExecuted(item)} disabled={Boolean(executingId)}>{executingId === item.transactionId ? 'Actualizando…' : 'Marcar realizado'}</button>{item.cardId && <small>{cards.find((card) => card.cardId === item.cardId)?.name || 'Tarjeta'}</small>}</div> : item.cardId ? cards.find((card) => card.cardId === item.cardId)?.name || 'Tarjeta' : '—'}</td>
           </tr>)}</tbody></table></div>}
         </article>
       </section>

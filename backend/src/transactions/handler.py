@@ -3,10 +3,11 @@ import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 import time
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 import boto3
@@ -26,6 +27,12 @@ from receipt_service import (
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 table = boto3.resource("dynamodb").Table(os.environ["TABLE_NAME"])
+CARDS_TABLE_NAME = os.environ.get("CARDS_TABLE_NAME", "")
+cards_table = (
+    boto3.resource("dynamodb").Table(CARDS_TABLE_NAME)
+    if CARDS_TABLE_NAME
+    else None
+)
 TELEGRAM_TABLE_NAME = os.environ.get("TELEGRAM_TABLE_NAME", "")
 TELEGRAM_BOT_USERNAME = os.environ.get("TELEGRAM_BOT_USERNAME", "").strip().lstrip("@")
 telegram_table = (
@@ -142,6 +149,16 @@ def create_transaction(payload, user_id):
 
     card_id = str(payload.get("cardId", "")).strip()
     if card_id:
+        if cards_table is None:
+            return response(503, {"message": "La asociación de tarjetas aún no está disponible."})
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", card_id):
+            return response(400, {"message": "cardId tiene un formato no válido."})
+        card = cards_table.get_item(
+            Key={"userId": user_id, "cardId": card_id},
+            ProjectionExpression="cardId",
+        ).get("Item")
+        if not card:
+            return response(400, {"message": "La tarjeta seleccionada no existe en esta cuenta."})
         item["cardId"] = card_id
 
     receipt_id = str(payload.get("receiptId", "")).strip()
@@ -319,6 +336,40 @@ def telegram_status(user_id):
     )
 
 
+def execute_planned_transaction(user_id, transaction_id):
+    if not transaction_id or len(transaction_id) > 120:
+        return response(400, {"message": "El identificador del movimiento no es válido."})
+
+    key = {"userId": user_id, "transactionId": transaction_id}
+    existing = table.get_item(Key=key, ProjectionExpression="#status", ExpressionAttributeNames={"#status": "status"}).get("Item")
+    if not existing:
+        return response(404, {"message": "No se encontró ese movimiento en esta cuenta."})
+    if existing.get("status") != "planned":
+        return response(409, {"message": "Este movimiento ya está marcado como realizado."})
+
+    executed_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    local_date = datetime.now(timezone(timedelta(hours=-5))).date().isoformat()
+    try:
+        result = table.update_item(
+            Key=key,
+            UpdateExpression="SET #status = :actual, plannedDate = if_not_exists(plannedDate, #date), #date = :today, executedAt = :executedAt",
+            ConditionExpression=Attr("status").eq("planned"),
+            ExpressionAttributeNames={"#status": "status", "#date": "date"},
+            ExpressionAttributeValues={
+                ":actual": "actual",
+                ":today": local_date,
+                ":executedAt": executed_at,
+            },
+            ReturnValues="ALL_NEW",
+        )
+    except Exception as error:
+        if getattr(error, "response", {}).get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return response(409, {"message": "Este movimiento ya está marcado como realizado."})
+        raise
+
+    return response(200, {"message": "Movimiento marcado como realizado.", "transaction": result.get("Attributes", {})})
+
+
 def handler(event, context):
     try:
         if event.get("action") == "save-demo":
@@ -340,6 +391,12 @@ def handler(event, context):
         route_key = str(event.get("routeKey", ""))
         if route_key == "POST /receipts/upload-url":
             return response(200, create_upload(user_id, parse_body(event)))
+        if route_key == "PATCH /transactions/{transactionId}":
+            path_parameters = event.get("pathParameters") or {}
+            return execute_planned_transaction(
+                user_id,
+                str(path_parameters.get("transactionId", "")).strip(),
+            )
         if route_key == "GET /receipts/{receiptId}":
             path_parameters = event.get("pathParameters") or {}
             receipt_id = normalize_receipt_id(str(path_parameters.get("receiptId", "")))
@@ -407,7 +464,7 @@ def handler(event, context):
 
         return response(
             405,
-            {"message": "Metodo no permitido. Usa GET o POST."},
+            {"message": "Metodo no permitido. Usa GET, POST o PATCH."},
         )
     except ReceiptServiceError as error:
         return response(error.status_code, {"message": str(error)})

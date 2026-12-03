@@ -9,7 +9,21 @@ Aplicación web académica para registrar ingresos y gastos, consultar movimient
 - Lectura local de tickets de gasto con Tesseract.js; la persona revisa y confirma los datos.
 - Comprobantes de gastos e ingresos guardados en un bucket S3 privado. Desde el historial se pueden abrir, descargar o quitar.
 - Bandeja opcional de tickets recibidos por Telegram: se vincula una cuenta, se revisa el archivo dentro de la app y se confirma antes de crear el gasto.
-- Las metas, los reportes y los avisos automáticos se retiraron. No hay conexión bancaria ni pagos.
+- Cada ingreso o gasto puede asociarse a una tarjeta registrada; el backend comprueba que pertenezca a la cuenta que inició sesión.
+- Reporte mensual por tarjeta, recordatorios en el resumen de la app, proyección sencilla basada en historial y botón para marcar un gasto previsto como realizado.
+- No hay metas, envío de recordatorios por correo, conexión bancaria ni pagos.
+
+## Integraciones añadidas y límites
+
+- **Reconocimiento de tickets:** Tesseract.js lee imágenes y PDF en el navegador. Propone campos para revisar; no garantiza una extracción perfecta y no usa Textract ni Bedrock.
+- **Comprobantes:** S3 privado guarda los adjuntos; Lambda entrega permisos temporales de carga/lectura y vincula cada archivo al movimiento en DynamoDB.
+- **Telegram:** API Gateway recibe el webhook y una Lambda lo valida; DynamoDB conserva la vinculación y la bandeja temporal, S3 guarda tickets pendientes, y SSM Parameter Store guarda el token y secreto del bot como SecureString. La persona confirma el movimiento dentro de la app.
+- **Recordatorios:** aparecen al entrar al resumen para vencimientos de tarjetas y movimientos previstos próximos. No mandan mensajes cuando el sitio está cerrado.
+- **Reporte y estimación:** el reporte usa movimientos asociados a tarjeta; la proyección es el promedio de hasta tres meses completos disponibles. Ambas funciones usan los últimos 100 movimientos que devuelve la API; no son análisis contables garantizados.
+- **Gasto previsto:** al marcarlo realizado, la API lo actualiza una sola vez y conserva la fecha planeada como referencia.
+- **Dominio propio:** pendiente de que el equipo proporcione y controle un dominio. Requiere configurar DNS y un certificado para CloudFront; no se compró ni añadió porque puede generar cargos.
+
+El código y la plantilla se deben desplegar/publicar para que estas funciones estén disponibles en el sitio en producción. Las nuevas funciones de aplicación no crean por sí solas infraestructura AWS adicional, salvo la ruta `PATCH` y el permiso de lectura de la tabla de tarjetas para validar su pertenencia.
 
 ## Flujo de comprobantes
 

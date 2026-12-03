@@ -4,6 +4,8 @@
 
 La plantilla añade soporte para comprobantes privados y persistentes de gastos e ingresos, además de una bandeja opcional de tickets desde Telegram. Estos cambios **aún no están desplegados**: la sesión AWS CLI del entorno caducó y no se actualizó la pila. El frontend requiere publicación aparte en S3/CloudFront. No se ha comprobado el flujo completo con una cuenta Cognito real ni con un bot real.
 
+En el código de esta revisión se añadieron la ruta autenticada `PATCH /transactions/{transactionId}` para ejecutar un movimiento previsto y la validación de que una tarjeta asociada pertenezca al usuario autenticado. También se agregaron reportes por tarjeta, recordatorios dentro de la app y una proyección aritmética; estas últimas funciones se calculan en el frontend y no crean recursos AWS nuevos. Aún necesitan despliegue y verificación en una cuenta real.
+
 La plantilla vigente es `template.yaml`; contiene el backend, Cognito y la infraestructura de Telegram. El hosting de React en S3/CloudFront se gestiona por separado. El scaffold de CDK en `cdk/` no se despliega.
 
 ## Flujo y servicios
@@ -15,6 +17,11 @@ La plantilla vigente es `template.yaml`; contiene el backend, Cognito y la infra
 - Telegram usa un webhook público con secreto, bot token en SSM SecureString y chats privados previamente vinculados. Los archivos pasan por Telegram, quedan en una bandeja temporal y se revisan dentro de la app antes de registrar el gasto.
 - El webhook tiene un objetivo de throttling de 5 solicitudes por segundo y ráfaga de 10. API Gateway lo aplica como mejor esfuerzo, no como límite de gasto garantizado.
 - No se usa Textract ni Bedrock. Esta elección evita cobro por documento y evita depender de la suscripción de Textract que falló antes.
+- Un movimiento puede guardar un `cardId`; DemoFunction verifica la tarjeta en `CardsTable` usando el mismo `userId` autenticado. Su rol recibe únicamente `dynamodb:GetItem` en esa tabla.
+- `PATCH /transactions/{transactionId}` cambia un movimiento `planned` a `actual` una sola vez y conserva la fecha planeada en `plannedDate`. La ruta usa el JWT de Cognito y el mismo partition key del usuario.
+- Los recordatorios son internos al resumen de la web; no hay envío por correo/SMS ni una tarea programada cuando la app está cerrada.
+- El reporte por tarjeta y el promedio estimado se calculan en React con los 100 movimientos más recientes. La estimación no usa aprendizaje automático ni debe presentarse como pronóstico garantizado.
+- No se configura un dominio propio. Para eso el equipo debe proporcionar un dominio y configurar DNS y certificado de CloudFront; el registro o algunos servicios relacionados pueden tener costo.
 
 ## Rutas declaradas
 
@@ -24,6 +31,7 @@ Rutas autenticadas de usuario:
 |---|---|---|
 | `GET /transactions` | DemoFunction | Consultar movimientos propios. |
 | `POST /transactions` | DemoFunction | Crear un gasto o ingreso. |
+| `PATCH /transactions/{transactionId}` | DemoFunction | Marcar como realizado un movimiento previsto, una sola vez. |
 | `POST /receipts/upload-url` | DemoFunction | Solicitar carga temporal de un comprobante. |
 | `GET /receipts/{receiptId}` | DemoFunction | Solicitar lectura/descarga temporal del comprobante propio. |
 | `DELETE /receipts/{receiptId}` | DemoFunction | Quitar el archivo sin borrar el movimiento. |

@@ -109,10 +109,47 @@ class ReceiptApiFlowTests(unittest.TestCase):
         self.table = MagicMock()
         self.table.put_item.return_value = {}
         self.original_table = handler_module.table
+        self.cards_table = MagicMock()
+        self.original_cards_table = handler_module.cards_table
         handler_module.table = self.table
+        handler_module.cards_table = self.cards_table
 
     def tearDown(self):
         handler_module.table = self.original_table
+        handler_module.cards_table = self.original_cards_table
+
+    def test_card_selection_must_belong_to_authenticated_user(self):
+        self.cards_table.get_item.return_value = {}
+        saved = handler_module.handler(api_event(
+            "POST /transactions",
+            "POST",
+            {"amount": "125.00", "category": "comida", "cardId": "someone-elses-card"},
+        ), None)
+
+        self.assertEqual(saved["statusCode"], 400)
+        self.table.put_item.assert_not_called()
+        self.cards_table.get_item.assert_called_once_with(
+            Key={"userId": "user-test-1", "cardId": "someone-elses-card"},
+            ProjectionExpression="cardId",
+        )
+
+    def test_planned_movement_can_be_marked_as_executed_only_once(self):
+        self.table.get_item.return_value = {"Item": {"status": "planned"}}
+        self.table.update_item.return_value = {"Attributes": {"status": "actual"}}
+        event = api_event(
+            "PATCH /transactions/{transactionId}",
+            "PATCH",
+            path_parameters={"transactionId": "2026-11-30T10:00:00Z#abc123"},
+        )
+
+        result = handler_module.handler(event, None)
+
+        self.assertEqual(result["statusCode"], 200)
+        update = self.table.update_item.call_args.kwargs
+        self.assertEqual(update["Key"], {"userId": "user-test-1", "transactionId": "2026-11-30T10:00:00Z#abc123"})
+        self.assertIn("if_not_exists(plannedDate, #date)", update["UpdateExpression"])
+        self.assertEqual(update["ExpressionAttributeValues"][":actual"], "actual")
+        self.assertEqual(update["ReturnValues"], "ALL_NEW")
 
     def test_upload_and_save_receipt_on_expense(self):
         receipt_id = str(uuid4())

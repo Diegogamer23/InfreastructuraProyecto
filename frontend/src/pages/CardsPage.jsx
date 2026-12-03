@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { listCards, saveCard } from '../services/api.js'
+import { useTransactions } from '../hooks/useTransactions.js'
 
 const money = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' })
 const initialForm = {
@@ -38,7 +39,13 @@ function nextPayment(card) {
   return { days, label, relative }
 }
 
+function currentMonthValue() {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+}
+
 export default function CardsPage() {
+  const { transactions, loading: transactionsLoading, error: transactionsError } = useTransactions()
   const [cards, setCards] = useState([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -46,6 +53,7 @@ export default function CardsPage() {
   const [notice, setNotice] = useState('')
   const [editingCardId, setEditingCardId] = useState('')
   const [form, setForm] = useState(initialForm)
+  const [reportMonth, setReportMonth] = useState(currentMonthValue)
 
   const refreshCards = useCallback(async (showLoading = true) => {
     if (showLoading) setLoading(true)
@@ -83,6 +91,14 @@ export default function CardsPage() {
   const totalLimit = cards.reduce((total, card) => total + amountOf(card.creditLimit), 0)
   const totalBalance = cards.reduce((total, card) => total + amountOf(card.currentBalance), 0)
   const nextDue = cardsWithDates[0]
+  const cardReports = cards.map((card) => {
+    const rows = transactions.filter((item) => item.cardId === card.cardId
+      && item.status !== 'planned'
+      && item.date?.startsWith(reportMonth))
+    const income = rows.filter((item) => item.type === 'income').reduce((total, item) => total + amountOf(item.amount), 0)
+    const expenses = rows.filter((item) => item.type !== 'income').reduce((total, item) => total + amountOf(item.amount), 0)
+    return { card, income, expenses, balance: income - expenses, count: rows.length }
+  })
 
   function updateField(event) {
     const { name, value } = event.target
@@ -187,6 +203,16 @@ export default function CardsPage() {
           <strong className="metric-value">{nextDue ? nextDue.payment.label : '—'}</strong>
           <span className="metric-footnote">{nextDue ? nextDue.payment.relative : 'Registra una tarjeta para verla'}</span>
         </article>
+      </section>
+
+      <section className="panel card-report-panel">
+        <div className="panel-heading">
+          <div><h2>Reporte mensual por tarjeta</h2><p>Solo incluye movimientos realizados que tengan una tarjeta asociada.</p></div>
+          <label className="month-picker"><span>Mes del reporte</span><input type="month" value={reportMonth} onChange={(event) => setReportMonth(event.target.value)} /></label>
+        </div>
+        {transactionsError && <div className="alert alert-error" role="alert">{transactionsError}</div>}
+        {transactionsLoading ? <p className="empty-state">Calculando el reporte…</p> : cards.length === 0 ? <p className="empty-state">Registra una tarjeta para preparar el reporte.</p> : <div className="table-scroll"><table className="movement-table"><thead><tr><th>Tarjeta</th><th>Movimientos</th><th className="number-cell">Ingresos</th><th className="number-cell">Gastos</th><th className="number-cell">Neto</th></tr></thead><tbody>{cardReports.map(({ card, income, expenses, balance, count }) => <tr key={card.cardId}><td><strong>{card.name}</strong><small> · {card.issuer}</small></td><td>{count}</td><td className="number-cell amount-income">{money.format(income)}</td><td className="number-cell">{money.format(expenses)}</td><td className="number-cell">{money.format(balance)}</td></tr>)}</tbody></table>{!cardReports.some((item) => item.count) && <p className="empty-state">No hay movimientos asociados a tus tarjetas en este mes. Al registrar un gasto o ingreso, selecciónala en el formulario.</p>}</div>}
+        <p className="data-note">El historial disponible para este reporte comprende los últimos 100 movimientos de la cuenta.</p>
       </section>
 
       <section className="cards-layout">

@@ -304,6 +304,10 @@ Resources:
               - Effect: Allow
                 Action:
                   - dynamodb:GetItem
+                Resource: !GetAtt CardsTable.Arn
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
                   - dynamodb:PutItem
                   - dynamodb:DeleteItem
                   - dynamodb:Query
@@ -352,6 +356,7 @@ Resources:
       Environment:
         Variables:
           TABLE_NAME: !Ref TransactionsTable
+          CARDS_TABLE_NAME: !Ref CardsTable
           RECEIPTS_BUCKET_NAME: !Ref ReceiptsBucket
           TELEGRAM_TABLE_NAME: !Ref TelegramImportsTable
           TELEGRAM_BOT_USERNAME: !Ref TelegramBotUsername
@@ -468,6 +473,7 @@ Resources:
         AllowMethods:
           - GET
           - POST
+          - PATCH
           - DELETE
           - OPTIONS
         AllowHeaders:
@@ -543,6 +549,15 @@ Resources:
     Properties:
       ApiId: !Ref TransactionsHttpApi
       RouteKey: "GET /transactions"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref FinanceJwtAuthorizer
+      Target: !Sub "integrations/${TransactionsIntegration}"
+
+  ExecutePlannedTransactionRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref TransactionsHttpApi
+      RouteKey: "PATCH /transactions/{transactionId}"
       AuthorizationType: JWT
       AuthorizerId: !Ref FinanceJwtAuthorizer
       Target: !Sub "integrations/${TransactionsIntegration}"
@@ -681,6 +696,7 @@ Resources:
     DependsOn:
       - CreateTransactionRoute
       - ListTransactionsRoute
+      - ExecutePlannedTransactionRoute
       - CreateReceiptUploadUrlRoute
       - GetReceiptRoute
       - DeleteReceiptRoute
@@ -707,7 +723,7 @@ Resources:
       FunctionName: !Ref DemoFunction
       Action: lambda:InvokeFunction
       Principal: apigateway.amazonaws.com
-      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${TransactionsHttpApi}/*/*/transactions"
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${TransactionsHttpApi}/*/*/transactions*"
 
   ReceiptsApiInvokePermission:
     Type: AWS::Lambda::Permission
