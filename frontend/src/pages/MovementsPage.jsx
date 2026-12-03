@@ -1,16 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  createTelegramLinkCode,
   createReceiptUpload,
   createTransaction,
   deleteReceipt,
-  deleteTelegramImport,
   executePlannedTransaction,
   getReceiptUrl,
-  getTelegramStatus,
   listCards,
-  listTelegramImports,
-  unlinkTelegramAccount,
   uploadReceiptFile,
 } from '../services/api.js'
 import { useTransactions } from '../hooks/useTransactions.js'
@@ -58,12 +53,6 @@ export default function MovementsPage() {
   const [receiptProgress, setReceiptProgress] = useState(0)
   const [receiptError, setReceiptError] = useState(initialReceiptError)
   const [receiptMessage, setReceiptMessage] = useState('')
-  const [telegramImports, setTelegramImports] = useState([])
-  const [telegramStatus, setTelegramStatus] = useState({ connected: false, configured: false })
-  const [telegramCode, setTelegramCode] = useState('')
-  const [telegramBusy, setTelegramBusy] = useState(false)
-  const [telegramMessage, setTelegramMessage] = useState('')
-  const [telegramImportId, setTelegramImportId] = useState('')
   const [cards, setCards] = useState([])
   const [cardsError, setCardsError] = useState('')
   const [executingId, setExecutingId] = useState('')
@@ -92,7 +81,6 @@ export default function MovementsPage() {
     setReceiptMessage('')
     setReceiptId('')
     setReceiptFileName('')
-    setTelegramImportId('')
     const receiptFile = normalizeReceiptFile(file)
     if (!receiptFile) {
       setReceiptError('Elige una foto JPG o PNG, o un archivo PDF.')
@@ -190,18 +178,6 @@ export default function MovementsPage() {
 
   useEffect(() => {
     let active = true
-    Promise.all([getTelegramStatus(), listTelegramImports()])
-      .then(([status, imports]) => {
-        if (!active) return
-        setTelegramStatus(status)
-        setTelegramImports(imports)
-      })
-      .catch(() => {})
-    return () => { active = false }
-  }, [])
-
-  useEffect(() => {
-    let active = true
     listCards()
       .then((rows) => {
         if (active) setCards(rows)
@@ -258,60 +234,6 @@ export default function MovementsPage() {
     }
   }
 
-  async function connectTelegram() {
-    setTelegramBusy(true)
-    setTelegramMessage('')
-    try {
-      const result = await createTelegramLinkCode()
-      setTelegramCode(result.code)
-      setTelegramStatus((current) => ({ ...current, configured: Boolean(result.botUsername), botUsername: result.botUsername }))
-      setTelegramMessage(result.botUsername
-        ? `Envía /link ${result.code} al bot @${result.botUsername}. El código vence en 10 minutos.`
-        : `El código es ${result.code}. Vence en 10 minutos; falta configurar y publicar el bot para poder enviarlo.`)
-    } catch (requestError) {
-      setTelegramMessage(requestError.message || 'No se pudo generar el código de conexión.')
-    } finally {
-      setTelegramBusy(false)
-    }
-  }
-
-  async function disconnectTelegram() {
-    setTelegramBusy(true)
-    try {
-      await unlinkTelegramAccount()
-      setTelegramStatus((current) => ({ ...current, connected: false }))
-      setTelegramCode('')
-      setTelegramMessage('Cuenta de Telegram desvinculada.')
-    } catch (requestError) {
-      setTelegramMessage(requestError.message || 'No se pudo desvincular Telegram.')
-    } finally {
-      setTelegramBusy(false)
-    }
-  }
-
-  async function reviewTelegramImport(importId) {
-    setTelegramBusy(true)
-    setReceiptError('')
-    try {
-      const imports = await listTelegramImports()
-      setTelegramImports(imports)
-      const item = imports.find((entry) => entry.importId === importId)
-      if (!item) throw new Error('Ese ticket ya venció o fue importado.')
-      const response = await fetch(item.fileUrl)
-      if (!response.ok) throw new Error('No se pudo descargar el ticket privado desde S3. Actualiza el historial e inténtalo otra vez.')
-      const blob = await response.blob()
-      const file = new File([blob], item.fileName || 'ticket', { type: item.contentType || blob.type })
-      const uploaded = await processReceiptFile(file, 'expense')
-      if (!uploaded) return
-      setTelegramImportId(item.importId)
-      setTelegramMessage('Ticket leído. Revisa los datos y guarda el gasto para completar la importación.')
-    } catch (requestError) {
-      setReceiptError(requestError.message || 'No se pudo importar el ticket de Telegram.')
-    } finally {
-      setTelegramBusy(false)
-    }
-  }
-
   async function handleSubmit(event) {
     event.preventDefault()
     setFormError('')
@@ -337,23 +259,13 @@ export default function MovementsPage() {
         ...(receiptId && receiptFileName ? { receiptFileName } : {}),
       })
       await refresh()
-      let attachmentNotice = ''
-      if (telegramImportId) {
-        try {
-          await deleteTelegramImport(telegramImportId)
-          setTelegramImports((current) => current.filter((item) => item.importId !== telegramImportId))
-        } catch {
-          attachmentNotice = ' El ticket quedó guardado; puedes quitar la copia pendiente de Telegram desde la lista.'
-        }
-      }
       setNotice(receiptId
-        ? `${form.type === 'income' ? 'Ingreso guardado con su comprobante.' : 'Gasto guardado con su ticket.'}${attachmentNotice}`
+        ? `${form.type === 'income' ? 'Ingreso guardado con su comprobante.' : 'Gasto guardado con su ticket.'}`
         : 'Movimiento guardado y consultado desde tu cuenta.')
       setForm((current) => ({ ...current, amount: '', tax: '', description: '', date: today, cardId: '' }))
       setReceiptId('')
       setReceiptFileName('')
       setReceiptMessage('')
-      setTelegramImportId('')
     } catch (requestError) {
       setFormError(requestError.message || 'No se pudo guardar el movimiento.')
     } finally {
@@ -430,17 +342,6 @@ export default function MovementsPage() {
             {receiptError && <div className="alert alert-error" role="alert">{receiptError}</div>}
             {receiptMessage && <div className="alert alert-success" role="status">{receiptMessage}</div>}
           </div>
-          <section className="telegram-import-panel" aria-labelledby="telegram-import-title">
-            <div className="panel-heading">
-              <div><h2 id="telegram-import-title">Tickets por Telegram</h2><p>Recibe tickets y revísalos antes de guardarlos.</p></div>
-            </div>
-            {telegramStatus.connected
-              ? <div className="telegram-connect-row"><span>Telegram está vinculado a tu cuenta.</span><button className="text-button" type="button" onClick={disconnectTelegram} disabled={telegramBusy}>Desvincular</button></div>
-              : <button className="button receipt-action-button" type="button" onClick={connectTelegram} disabled={telegramBusy}>{telegramBusy ? 'Conectando…' : 'Generar código para vincular'}</button>}
-            {telegramCode && <p className="receipt-help">Código de un solo uso: <strong>{telegramCode}</strong>. {telegramStatus.botUsername ? `Envíalo como /link ${telegramCode} al bot @${telegramStatus.botUsername}; vence en 10 minutos.` : 'El bot debe quedar configurado y publicado antes de poder vincularlo.'}</p>}
-            {telegramMessage && <p className="receipt-status" role="status">{telegramMessage}</p>}
-            {telegramImports.length > 0 && <div className="telegram-import-list"><strong>Tickets recibidos</strong>{telegramImports.map((item) => <div className="telegram-import-item" key={item.importId}><span>{item.fileName}<small>Se elimina si no lo importas en 30 días.</small></span><button className="text-button" type="button" onClick={() => reviewTelegramImport(item.importId)} disabled={telegramBusy || receiptBusy || saving}>{telegramBusy ? 'Procesando…' : 'Revisar ticket'}</button></div>)}</div>}
-          </section>
           <form className="form-stack" onSubmit={handleSubmit}>
             <div className="segmented-control" role="group" aria-label="Tipo de movimiento">
               <button className={form.type === 'expense' ? 'selected expense-choice' : ''} type="button" onClick={() => update('type', 'expense')}>− Gasto</button>

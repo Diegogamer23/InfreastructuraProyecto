@@ -23,7 +23,7 @@ Los comprobantes quedan bajo `receipts/{userId}/` o `income-documents/{userId}/`
 - El bucket bloquea acceso público, cifra los objetos y exige HTTPS.
 - Los prefijos incluyen la identidad `sub` del token Cognito validado por API Gateway. La interfaz no usa credenciales AWS.
 - Las cargas usan una URL firmada de cinco minutos, limitan tamaño y formato, y pasan por una zona temporal que se limpia en 30 días.
-- Los archivos asociados permanecen hasta que la persona los quite desde el historial. El almacenamiento y las solicitudes de S3 pueden generar cargos; los archivos pendientes y de Telegram sí tienen vencimiento automático.
+- Los archivos asociados permanecen hasta que la persona los quite desde el historial. El almacenamiento y las solicitudes de S3 pueden generar cargos; los archivos pendientes vencen después de 30 días.
 - El OCR corre en el dispositivo y no llama a Textract ni a otro servicio de OCR.
 
 ## Prueba

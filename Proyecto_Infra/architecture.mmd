@@ -8,15 +8,10 @@ flowchart LR
     Tx[Lambda DemoFunction: movimientos y comprobantes]
     Cards[Lambda CardsFunction: tarjetas]
     Budgets[Lambda BudgetsFunction: presupuestos]
-    Telegram[Telegram: chat privado]
-    Bot[Lambda TelegramWebhookFunction]
     TxDB[(DynamoDB TransactionsTable)]
     CardsDB[(DynamoDB CardsTable)]
     BudgetsDB[(DynamoDB BudgetsTable)]
-    BotDB[(DynamoDB TelegramImportsTable)]
     Files[(S3 privado: comprobantes ligados)]
-    Inbox[(S3 privado: tickets temporales)]
-    SSM[SSM SecureString: token y secreto]
     IAM[IAM: roles de servicio]
     Logs[CloudWatch Logs: retención 7 días]
     Stack[CloudFormation: administra backend]
@@ -42,25 +37,14 @@ flowchart LR
     Tx -->|liga gasto o ingreso| TxDB
     Browser -->|abrir, descargar o quitar| API
 
-    Telegram -->|webhook HTTPS con secreto| Bot
-    SSM -->|token del bot y secreto| Bot
-    Bot -->|chat privado vinculado y código de un solo uso| BotDB
-    Bot -->|guarda ticket pendiente por 30 días| Inbox
-    Browser -->|revisa y confirma; OCR local| Inbox
-    Browser -->|confirma gasto| API
-
     Tx --> Logs
     Cards --> Logs
     Budgets --> Logs
-    Bot --> Logs
     IAM -. permisos mínimos .-> Tx
-    IAM -. permisos mínimos .-> Bot
     Stack -. crea o actualiza .-> API
     Stack -. crea o actualiza .-> Cognito
     Stack -. crea o actualiza .-> Tx
-    Stack -. crea o actualiza .-> Bot
     Stack -. crea o actualiza .-> Files
     Stack -. crea o actualiza .-> TxDB
-    Stack -. crea o actualiza .-> BotDB
     Hosting[El bucket del sitio y CloudFront se publican por separado]
     Stack -. no administra .-> Hosting

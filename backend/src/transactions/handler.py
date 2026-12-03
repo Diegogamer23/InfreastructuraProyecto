@@ -1,18 +1,14 @@
 import base64
-import hashlib
 import json
 import logging
 import os
 import re
-import secrets
-import time
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 import boto3
 from boto3.dynamodb.conditions import Attr, Key
-from boto3.dynamodb.types import TypeSerializer
 from receipt_service import (
     ReceiptServiceError,
     create_upload,
@@ -33,14 +29,6 @@ cards_table = (
     if CARDS_TABLE_NAME
     else None
 )
-TELEGRAM_TABLE_NAME = os.environ.get("TELEGRAM_TABLE_NAME", "")
-TELEGRAM_BOT_USERNAME = os.environ.get("TELEGRAM_BOT_USERNAME", "").strip().lstrip("@")
-telegram_table = (
-    boto3.resource("dynamodb").Table(TELEGRAM_TABLE_NAME)
-    if TELEGRAM_TABLE_NAME
-    else None
-)
-telegram_serializer = TypeSerializer()
 s3 = boto3.client("s3")
 DEMO_USER_ID = "demo-user"
 
@@ -214,131 +202,6 @@ def list_transactions(user_id):
     )
 
 
-def create_telegram_link_code(user_id):
-    if telegram_table is None:
-        return response(503, {"message": "La conexión con Telegram todavía no está desplegada."})
-    code = secrets.token_hex(16).upper()
-    digest = hashlib.sha256(code.encode("utf-8")).hexdigest()
-    telegram_table.put_item(
-        Item={
-            "pk": f"CODE#{digest}",
-            "sk": "LINK",
-            "userId": user_id,
-            "expiresAt": int(time.time()) + 600,
-        }
-    )
-    return response(
-        200,
-        {
-            "code": code,
-            "expiresInSeconds": 600,
-            "botUsername": TELEGRAM_BOT_USERNAME,
-        },
-    )
-
-
-def list_telegram_imports(user_id):
-    if telegram_table is None:
-        return response(200, {"imports": [], "configured": False})
-    result = telegram_table.query(
-        KeyConditionExpression=Key("pk").eq(f"USER#{user_id}")
-        & Key("sk").begins_with("IMPORT#"),
-        FilterExpression=Attr("expiresAt").gt(int(time.time())),
-        ScanIndexForward=False,
-        Limit=20,
-    )
-    imports = []
-    for item in result.get("Items", []):
-        url = s3.generate_presigned_url(
-            "get_object",
-            Params={
-                "Bucket": os.environ["RECEIPTS_BUCKET_NAME"],
-                "Key": item["s3Key"],
-                "ResponseContentDisposition": f'inline; filename="{sanitize_file_name(item.get("fileName"))}"',
-                "ResponseContentType": item.get("contentType", "application/octet-stream"),
-            },
-            ExpiresIn=300,
-        )
-        imports.append(
-            {
-                "importId": item["importId"],
-                "fileName": item.get("fileName", "ticket"),
-                "contentType": item.get("contentType", "application/octet-stream"),
-                "createdAt": item.get("createdAt", ""),
-                "fileUrl": url,
-                "expiresAt": item.get("expiresAt"),
-            }
-        )
-    return response(200, {"imports": imports, "configured": True})
-
-
-def delete_telegram_import(user_id, import_id):
-    if telegram_table is None:
-        return response(503, {"message": "La conexión con Telegram todavía no está desplegada."})
-    result = telegram_table.query(
-        KeyConditionExpression=Key("pk").eq(f"USER#{user_id}")
-        & Key("sk").begins_with("IMPORT#"),
-        ScanIndexForward=False,
-        Limit=20,
-    )
-    item = next(
-        (candidate for candidate in result.get("Items", []) if candidate.get("importId") == import_id),
-        None,
-    )
-    if not item:
-        return response(404, {"message": "No encontré ese ticket de Telegram."})
-    telegram_table.delete_item(Key={"pk": item["pk"], "sk": item["sk"]})
-    s3.delete_object(Bucket=os.environ["RECEIPTS_BUCKET_NAME"], Key=item["s3Key"])
-    return response(200, {"message": "Ticket importado."})
-
-
-def unlink_telegram_account(user_id):
-    if telegram_table is None:
-        return response(200, {"message": "Telegram no está conectado."})
-    link = telegram_table.get_item(
-        Key={"pk": f"USER#{user_id}", "sk": "LINK"},
-        ConsistentRead=True,
-    ).get("Item")
-    if link:
-        keys = [
-            {"pk": f"USER#{user_id}", "sk": "LINK"},
-            {"pk": f"TG#{link['telegramUserId']}", "sk": "LINK"},
-        ]
-        telegram_table.meta.client.transact_write_items(
-            TransactItems=[
-                {
-                    "Delete": {
-                        "TableName": TELEGRAM_TABLE_NAME,
-                        "Key": {
-                            key: telegram_serializer.serialize(value)
-                            for key, value in item_key.items()
-                        },
-                    }
-                }
-                for item_key in keys
-            ]
-        )
-    return response(200, {"message": "Telegram quedó desvinculado."})
-
-
-def telegram_status(user_id):
-    if telegram_table is None:
-        return response(200, {"connected": False, "configured": False})
-    link = telegram_table.get_item(
-        Key={"pk": f"USER#{user_id}", "sk": "LINK"},
-        ConsistentRead=True,
-    ).get("Item")
-    return response(
-        200,
-        {
-            "connected": bool(link),
-            "configured": bool(TELEGRAM_BOT_USERNAME),
-            "botUsername": TELEGRAM_BOT_USERNAME,
-            "linkedAt": (link or {}).get("createdAt", ""),
-        },
-    )
-
-
 def execute_planned_transaction(user_id, transaction_id):
     if not transaction_id or len(transaction_id) > 120:
         return response(400, {"message": "El identificador del movimiento no es válido."})
@@ -443,19 +306,6 @@ def handler(event, context):
                 )
             delete_receipt(user_id, receipt_id, document_type)
             return response(200, {"message": "Comprobante eliminado."})
-        if route_key == "POST /telegram/link-code":
-            return create_telegram_link_code(user_id)
-        if route_key == "GET /telegram/status":
-            return telegram_status(user_id)
-        if route_key == "GET /telegram/imports":
-            return list_telegram_imports(user_id)
-        if route_key == "DELETE /telegram/imports/{importId}":
-            path_parameters = event.get("pathParameters") or {}
-            import_id = str(path_parameters.get("importId", ""))
-            return delete_telegram_import(user_id, import_id)
-        if route_key == "DELETE /telegram/link":
-            return unlink_telegram_account(user_id)
-
         request_context = event.get("requestContext") or {}
         http_context = request_context.get("http") or {}
         method = str(http_context.get("method", "")).upper()

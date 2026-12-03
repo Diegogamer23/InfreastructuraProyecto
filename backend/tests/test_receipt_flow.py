@@ -1,5 +1,4 @@
 import importlib
-import importlib.util
 import json
 import os
 import sys
@@ -16,15 +15,10 @@ os.environ.setdefault("AWS_SECRET_ACCESS_KEY", "test-secret-key")
 os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
 os.environ.setdefault("RECEIPTS_BUCKET_NAME", "test-receipts-bucket")
 os.environ.setdefault("TABLE_NAME", "test-transactions-table")
-os.environ.setdefault("TELEGRAM_TABLE_NAME", "test-telegram-table")
 
 import receipt_service
 
 handler_module = importlib.import_module("handler")
-TELEGRAM_SOURCE_DIR = Path(__file__).resolve().parents[1] / "src" / "telegram" / "handler.py"
-telegram_spec = importlib.util.spec_from_file_location("telegram_webhook_handler", TELEGRAM_SOURCE_DIR)
-telegram_module = importlib.util.module_from_spec(telegram_spec)
-telegram_spec.loader.exec_module(telegram_module)
 
 
 def api_event(route_key, method, body=None, user_id="user-test-1", path_parameters=None):
@@ -260,29 +254,6 @@ class ReceiptApiFlowTests(unittest.TestCase):
 
         self.assertEqual(saved["statusCode"], 409)
         self.table.put_item.assert_not_called()
-
-
-class TelegramLinkTests(unittest.TestCase):
-    def test_link_code_is_consumed_atomically_with_telegram_link(self):
-        code = "A" * 32
-        telegram_module.table = MagicMock()
-        telegram_module.table.get_item.side_effect = [
-            {"Item": {"userId": "cognito-user-1", "expiresAt": 4_000_000_000}},
-            {},
-            {},
-        ]
-        telegram_module.dynamodb = MagicMock()
-        telegram_module.dynamodb.meta.client.transact_write_items.return_value = {}
-
-        with patch.object(telegram_module, "_private_message", return_value=True):
-            telegram_module._link_telegram_account("chat-1", "telegram-user-1", code, "test-token")
-
-        transaction = telegram_module.dynamodb.meta.client.transact_write_items.call_args.kwargs["TransactItems"]
-        self.assertEqual(len(transaction), 3)
-        self.assertIn("ConditionExpression", transaction[0]["Delete"])
-        self.assertEqual(transaction[1]["Put"]["Item"]["userId"], {"S": "cognito-user-1"})
-        self.assertEqual(transaction[2]["Put"]["Item"]["pk"], {"S": "USER#cognito-user-1"})
-        self.assertNotIn(code, transaction[0]["Delete"]["Key"]["pk"]["S"])
 
 
 if __name__ == "__main__":

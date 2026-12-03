@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   Finanzas Claras: movimientos y comprobantes privados de gasto e ingreso en S3,
-  acceso Cognito, API HTTP, Lambda, DynamoDB e importación revisada desde Telegram.
+  acceso Cognito y API HTTP con Lambda y DynamoDB.
 
 Metadata:
   AWSToolsMetrics:
@@ -9,47 +9,36 @@ Metadata:
   com.aws.cloudformation.Context:
     arch: >-
       React/CloudFront ejecuta OCR local; HTTP API/JWT -> Lambda/DynamoDB y S3 privado
-      para comprobantes de gastos/ingresos. Telegram recibe tickets a una bandeja temporal;
-      el usuario los lee y confirma desde la app.
+      para comprobantes de gastos e ingresos.
     must:
       - La identidad de usuario proviene del claim sub validado por Cognito.
       - Conservar nombres físicos y recursos persistentes; no reemplazar tablas, Cognito ni GoalsTable externa.
       - Mantener adjuntos privados, cifrados y limitados al prefijo individual del usuario.
-      - Solo cargas pendientes y bandeja de Telegram expiran a los 30 días; adjuntos asociados permanecen hasta que el usuario los quite.
+      - Las cargas pendientes expiran a los 30 días; los adjuntos asociados permanecen hasta que el usuario los quite.
     ref:
       - Proyecto_Infra/README.md
       - Proyecto_Infra/receipt-import.md
-      - Proyecto_Infra/telegram-import.md
   FinanzasClaras:
     Architecture: >-
       React se sirve desde S3 mediante CloudFront. Gastos y nómina admiten archivos
-      privados. El bot de Telegram usa una ruta webhook con secreto y deja los tickets
-      en una bandeja temporal; React los lee con el OCR local y la persona confirma.
-      Las rutas de la aplicación validan JWT de Cognito.
+      privados. React procesa tickets con OCR en el dispositivo. Las rutas de la
+      aplicación validan JWT de Cognito.
     ReceiptFlow: >-
       El navegador carga comprobantes pendientes a S3 con URL prefirmada; Lambda los
       mueve a receipts/ o income-documents/ al guardar el movimiento. Las cargas
-      abandonadas y los tickets de Telegram vencen en 30 días; los adjuntos ligados
-      permanecen hasta que el usuario los quite desde el historial.
+      abandonadas vencen en 30 días; los adjuntos ligados permanecen hasta que el
+      usuario los quite desde el historial.
     SecurityConstraints:
       - La identidad se toma del claim sub del JWT validado por Cognito.
-      - El bucket de tickets bloquea acceso público, cifra en reposo y exige HTTPS.
-      - Los permisos Lambda se limitan a los prefijos privados de adjuntos y la tabla Telegram.
+      - El bucket de comprobantes bloquea acceso público, cifra en reposo y exige HTTPS.
+      - Los permisos Lambda se limitan a los prefijos privados de comprobantes.
       - Las URL prefirmadas duran cinco minutos y el navegador no contiene credenciales AWS.
-      - El webhook de Telegram no usa Cognito; exige el secreto configurado en SSM SecureString.
-      - El bot solo recibe archivos en chats privados de cuentas previamente vinculadas.
 
 Parameters:
   WebAppOrigin:
     Type: String
     Default: "https://d32bc7tq7qvtgu.cloudfront.net"
     Description: "Origen HTTPS autorizado para el sitio React"
-  TelegramBotUsername:
-    Type: String
-    Default: ""
-    AllowedPattern: "^$|^[A-Za-z0-9_]{5,32}$"
-    Description: "Usuario público del bot sin @; se configura después de crear el bot"
-
 Resources:
   ReceiptsBucket:
     Type: AWS::S3::Bucket
@@ -57,10 +46,10 @@ Resources:
     UpdateReplacePolicy: Retain
     Metadata:
       com.aws.cloudformation.Context:
-        why: conserva comprobantes privados de gastos e ingresos y archivos temporales enviados desde Telegram
+        why: conserva comprobantes privados de gastos e ingresos y cargas temporales pendientes
         must:
           - mantener bloqueo público, cifrado y prefijos individuales por usuario
-          - borrar cargas abandonadas y bandeja de Telegram después de 30 días, pero conservar adjuntos ligados hasta que el usuario los quite
+          - borrar cargas abandonadas después de 30 días, pero conservar adjuntos ligados hasta que el usuario los quite
         mutable: change-with-constraints
     Properties:
       PublicAccessBlockConfiguration:
@@ -96,40 +85,6 @@ Resources:
             Status: Enabled
             Prefix: "pending-attachments/"
             ExpirationInDays: 30
-          - Id: DeleteTelegramInboxAfter30Days
-            Status: Enabled
-            Prefix: "telegram-inbox/"
-            ExpirationInDays: 30
-
-  TelegramImportsTable:
-    Type: AWS::DynamoDB::Table
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
-    Metadata:
-      com.aws.cloudformation.Context:
-        why: almacena códigos de vinculación de un solo uso, vínculo de Telegram e importaciones pendientes por cuenta; tabla bajo demanda para mantener costos ligados al uso
-        must:
-          - pk y userId siempre se derivan de Cognito validado o Telegram vinculado, nunca del archivo
-          - TTL solo elimina códigos, deduplicación y borradores temporales; nunca movimientos ni adjuntos asociados
-        mutable: change-with-constraints
-    Properties:
-      AttributeDefinitions:
-        - AttributeName: pk
-          AttributeType: S
-        - AttributeName: sk
-          AttributeType: S
-      KeySchema:
-        - AttributeName: pk
-          KeyType: HASH
-        - AttributeName: sk
-          KeyType: RANGE
-      BillingMode: PAY_PER_REQUEST
-      SSESpecification:
-        SSEEnabled: true
-      TimeToLiveSpecification:
-        AttributeName: expiresAt
-        Enabled: true
-
   ReceiptsBucketPolicy:
     Type: AWS::S3::BucketPolicy
     Properties:
@@ -285,7 +240,7 @@ Resources:
     Type: AWS::IAM::Role
     Metadata:
       com.aws.cloudformation.Context:
-        why: permiso mínimo para validar y asociar comprobantes, crear vínculos de Telegram y consultar su bandeja temporal desde rutas autenticadas
+        why: permiso mínimo para validar y asociar comprobantes desde rutas autenticadas
         must:
           - los comprobantes se limitan a prefijos privados y a la identidad Cognito validada
           - el navegador nunca recibe credenciales AWS
@@ -315,20 +270,11 @@ Resources:
                 Resource: !GetAtt CardsTable.Arn
               - Effect: Allow
                 Action:
-                  - dynamodb:GetItem
-                  - dynamodb:PutItem
-                  - dynamodb:DeleteItem
-                  - dynamodb:Query
-                Resource:
-                  - !GetAtt TelegramImportsTable.Arn
-              - Effect: Allow
-                Action:
                   - s3:GetObject
                 Resource:
                   - !Sub "${ReceiptsBucket.Arn}/receipts/*"
                   - !Sub "${ReceiptsBucket.Arn}/income-documents/*"
                   - !Sub "${ReceiptsBucket.Arn}/pending-attachments/*"
-                  - !Sub "${ReceiptsBucket.Arn}/telegram-inbox/*"
               - Effect: Allow
                 Action:
                   - s3:PutObject
@@ -343,7 +289,6 @@ Resources:
                   - !Sub "${ReceiptsBucket.Arn}/receipts/*"
                   - !Sub "${ReceiptsBucket.Arn}/income-documents/*"
                   - !Sub "${ReceiptsBucket.Arn}/pending-attachments/*"
-                  - !Sub "${ReceiptsBucket.Arn}/telegram-inbox/*"
               - Effect: Allow
                 Action:
                   - logs:CreateLogStream
@@ -366,91 +311,7 @@ Resources:
           TABLE_NAME: !Ref TransactionsTable
           CARDS_TABLE_NAME: !Ref CardsTable
           RECEIPTS_BUCKET_NAME: !Ref ReceiptsBucket
-          TELEGRAM_TABLE_NAME: !Ref TelegramImportsTable
-          TELEGRAM_BOT_USERNAME: !Ref TelegramBotUsername
       Code: ../backend/src/transactions
-
-  TelegramFunctionLogGroup:
-    Type: AWS::Logs::LogGroup
-    Properties:
-      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-TelegramWebhookFunction"
-      RetentionInDays: 7
-
-  TelegramWebhookExecutionRole:
-    Type: AWS::IAM::Role
-    Metadata:
-      com.aws.cloudformation.Context:
-        why: permite al webhook vincular chats autorizados y guardar temporalmente archivos recibidos de Telegram
-        must:
-          - solo aceptar webhooks con el token secreto configurado en SSM SecureString
-          - el bot solo escribe en telegram-inbox/* y cada importación queda asociada a una cuenta vinculada
-        mutable: change-with-constraints
-    Properties:
-      AssumeRolePolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Principal:
-              Service: lambda.amazonaws.com
-            Action: sts:AssumeRole
-      Policies:
-        - PolicyName: TelegramWebhookLimitedAccess
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - dynamodb:GetItem
-                  - dynamodb:PutItem
-                  - dynamodb:DeleteItem
-                Resource: !GetAtt TelegramImportsTable.Arn
-              - Effect: Allow
-                Action:
-                  - s3:PutObject
-                Resource: !Sub "${ReceiptsBucket.Arn}/telegram-inbox/*"
-              - Effect: Allow
-                Action: ssm:GetParameter
-                Resource:
-                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/finanzasclaras/${AWS::StackName}/telegram/bot-token"
-                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/finanzasclaras/${AWS::StackName}/telegram/webhook-secret"
-              - Effect: Allow
-                Action: kms:Decrypt
-                Resource: "*"
-                Condition:
-                  StringEquals:
-                    kms:ViaService: !Sub "ssm.${AWS::Region}.amazonaws.com"
-              - Effect: Allow
-                Action:
-                  - logs:CreateLogStream
-                  - logs:PutLogEvents
-                Resource: !Sub "${TelegramFunctionLogGroup.Arn}:*"
-
-  TelegramWebhookFunction:
-    Type: AWS::Lambda::Function
-    Metadata:
-      com.aws.cloudformation.Context:
-        why: recibe webhooks HTTPS privados por secreto, descarga tickets vinculados desde Telegram y los deja en S3 para revisión en la app
-        must:
-          - no procesar archivos de grupos ni de usuarios sin vínculo
-          - limitar archivos a 10 MB y JPG, PNG o PDF
-          - no registrar importes, contenido del ticket, tokens ni códigos de vínculo en logs
-        mutable: change-with-constraints
-    DependsOn:
-      - TelegramFunctionLogGroup
-    Properties:
-      FunctionName: !Sub "${AWS::StackName}-TelegramWebhookFunction"
-      Runtime: python3.12
-      Handler: handler.handler
-      Role: !GetAtt TelegramWebhookExecutionRole.Arn
-      Timeout: 25
-      MemorySize: 256
-      Environment:
-        Variables:
-          TELEGRAM_TABLE_NAME: !Ref TelegramImportsTable
-          RECEIPTS_BUCKET_NAME: !Ref ReceiptsBucket
-          TELEGRAM_BOT_TOKEN_PARAMETER: !Sub "/finanzasclaras/${AWS::StackName}/telegram/bot-token"
-          TELEGRAM_WEBHOOK_SECRET_PARAMETER: !Sub "/finanzasclaras/${AWS::StackName}/telegram/webhook-secret"
-      Code: ../backend/src/telegram
 
   CardsFunction:
     Type: AWS::Lambda::Function
@@ -504,15 +365,6 @@ Resources:
       ApiId: !Ref TransactionsHttpApi
       IntegrationType: AWS_PROXY
       IntegrationUri: !GetAtt DemoFunction.Arn
-      PayloadFormatVersion: "2.0"
-      TimeoutInMillis: 29000
-
-  TelegramWebhookIntegration:
-    Type: AWS::ApiGatewayV2::Integration
-    Properties:
-      ApiId: !Ref TransactionsHttpApi
-      IntegrationType: AWS_PROXY
-      IntegrationUri: !GetAtt TelegramWebhookFunction.Arn
       PayloadFormatVersion: "2.0"
       TimeoutInMillis: 29000
 
@@ -597,59 +449,6 @@ Resources:
       AuthorizerId: !Ref FinanceJwtAuthorizer
       Target: !Sub "integrations/${ReceiptsIntegration}"
 
-  TelegramStatusRoute:
-    Type: AWS::ApiGatewayV2::Route
-    Properties:
-      ApiId: !Ref TransactionsHttpApi
-      RouteKey: "GET /telegram/status"
-      AuthorizationType: JWT
-      AuthorizerId: !Ref FinanceJwtAuthorizer
-      Target: !Sub "integrations/${TransactionsIntegration}"
-
-  TelegramLinkCodeRoute:
-    Type: AWS::ApiGatewayV2::Route
-    Properties:
-      ApiId: !Ref TransactionsHttpApi
-      RouteKey: "POST /telegram/link-code"
-      AuthorizationType: JWT
-      AuthorizerId: !Ref FinanceJwtAuthorizer
-      Target: !Sub "integrations/${TransactionsIntegration}"
-
-  TelegramImportsRoute:
-    Type: AWS::ApiGatewayV2::Route
-    Properties:
-      ApiId: !Ref TransactionsHttpApi
-      RouteKey: "GET /telegram/imports"
-      AuthorizationType: JWT
-      AuthorizerId: !Ref FinanceJwtAuthorizer
-      Target: !Sub "integrations/${TransactionsIntegration}"
-
-  DeleteTelegramImportRoute:
-    Type: AWS::ApiGatewayV2::Route
-    Properties:
-      ApiId: !Ref TransactionsHttpApi
-      RouteKey: "DELETE /telegram/imports/{importId}"
-      AuthorizationType: JWT
-      AuthorizerId: !Ref FinanceJwtAuthorizer
-      Target: !Sub "integrations/${TransactionsIntegration}"
-
-  TelegramUnlinkRoute:
-    Type: AWS::ApiGatewayV2::Route
-    Properties:
-      ApiId: !Ref TransactionsHttpApi
-      RouteKey: "DELETE /telegram/link"
-      AuthorizationType: JWT
-      AuthorizerId: !Ref FinanceJwtAuthorizer
-      Target: !Sub "integrations/${TransactionsIntegration}"
-
-  TelegramWebhookRoute:
-    Type: AWS::ApiGatewayV2::Route
-    Properties:
-      ApiId: !Ref TransactionsHttpApi
-      RouteKey: "POST /telegram/webhook"
-      AuthorizationType: NONE
-      Target: !Sub "integrations/${TelegramWebhookIntegration}"
-
   GetCardsRoute:
     Type: AWS::ApiGatewayV2::Route
     DeletionPolicy: Retain
@@ -724,12 +523,6 @@ Resources:
       - CreateReceiptUploadUrlRoute
       - GetReceiptRoute
       - DeleteReceiptRoute
-      - TelegramStatusRoute
-      - TelegramLinkCodeRoute
-      - TelegramImportsRoute
-      - DeleteTelegramImportRoute
-      - TelegramUnlinkRoute
-      - TelegramWebhookRoute
       - GetBudgetsRoute
       - SaveBudgetRoute
       - GetCardsRoute
@@ -739,16 +532,12 @@ Resources:
       com.aws.cloudformation.Context:
         why: despliega automáticamente las rutas cuando CloudFormation actualiza la API.
         must:
-          - mantener dependencias explícitas con las rutas de usuario y webhook
+          - mantener dependencias explícitas con las rutas de usuario
         mutable: change-with-constraints
     Properties:
       ApiId: !Ref TransactionsHttpApi
       StageName: "$default"
       AutoDeploy: true
-      RouteSettings:
-        "POST /telegram/webhook":
-          ThrottlingBurstLimit: 10
-          ThrottlingRateLimit: 5
 
   ApiInvokeLambdaPermission:
     Type: AWS::Lambda::Permission
@@ -779,22 +568,6 @@ Resources:
       Action: lambda:InvokeFunction
       Principal: apigateway.amazonaws.com
       SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${TransactionsHttpApi}/*/*/receipts/*"
-
-  TelegramWebApiInvokePermission:
-    Type: AWS::Lambda::Permission
-    Properties:
-      FunctionName: !Ref DemoFunction
-      Action: lambda:InvokeFunction
-      Principal: apigateway.amazonaws.com
-      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${TransactionsHttpApi}/*/*/telegram/*"
-
-  TelegramWebhookInvokePermission:
-    Type: AWS::Lambda::Permission
-    Properties:
-      FunctionName: !Ref TelegramWebhookFunction
-      Action: lambda:InvokeFunction
-      Principal: apigateway.amazonaws.com
-      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${TransactionsHttpApi}/*/POST/telegram/webhook"
 
   CardsApiInvokePermissionGet:
     Type: AWS::Lambda::Permission
@@ -926,10 +699,6 @@ Outputs:
     Description: "Bucket privado para comprobantes ligados; las cargas pendientes vencen a los 30 días"
     Value: !Ref ReceiptsBucket
 
-  TelegramImportsTableName:
-    Description: "Tabla de vínculos y tickets pendientes de Telegram"
-    Value: !Ref TelegramImportsTable
-
   TransactionsTableName:
     Description: "Nombre de la tabla DynamoDB existente en la pila"
     Value: !Ref TransactionsTable
@@ -973,18 +742,6 @@ Outputs:
   CreateReceiptUploadUrl:
     Description: "Endpoint autenticado para solicitar una carga temporal de comprobante"
     Value: !Sub "${TransactionsHttpApi.ApiEndpoint}/receipts/upload-url"
-
-  TelegramWebhookUrl:
-    Description: "Webhook HTTPS; rechaza solicitudes sin el secreto almacenado en SSM"
-    Value: !Sub "${TransactionsHttpApi.ApiEndpoint}/telegram/webhook"
-
-  TelegramBotTokenParameterName:
-    Description: "Ruta SSM SecureString para el token del bot, configurado fuera de CloudFormation"
-    Value: !Sub "/finanzasclaras/${AWS::StackName}/telegram/bot-token"
-
-  TelegramWebhookSecretParameterName:
-    Description: "Ruta SSM SecureString para el secreto del webhook, configurado fuera de CloudFormation"
-    Value: !Sub "/finanzasclaras/${AWS::StackName}/telegram/webhook-secret"
 
   CognitoUserPoolId:
     Description: "Identificador del User Pool para configurar React"

@@ -7,7 +7,8 @@ param(
     [string]$SiteBucket = "finanzas-claras-web--20261109-4826",
     [string]$DistributionId = "EH4B047E53TRH",
     [string]$ExecuteChangeSetName,
-    [switch]$PublishFrontend
+    [switch]$PublishFrontend,
+    [switch]$AllowResourceRemoval
 )
 
 $ErrorActionPreference = "Stop"
@@ -115,7 +116,7 @@ function Get-ChangeSet {
 }
 
 function Show-ChangeSet {
-    param($ChangeSet)
+    param($ChangeSet, [switch]$AllowResourceRemoval)
     if ($ChangeSet.Status -ne "CREATE_COMPLETE") {
         $reason = $ChangeSet.StatusReason
         if ([string]::IsNullOrWhiteSpace($reason)) { $reason = $ChangeSet.Status }
@@ -129,10 +130,14 @@ function Show-ChangeSet {
 
     $rows | Select-Object LogicalResourceId, ResourceType, Action, Replacement | Format-Table -AutoSize | Out-String | Write-Host
     $unsafe = @($rows | Where-Object {
-        $_.Action -eq "Remove" -or $_.Action -eq "Delete" -or $_.Replacement -in @("True", "Conditional")
+        ($_.Action -in @("Remove", "Delete") -and -not $AllowResourceRemoval) -or
+            $_.Replacement -in @("True", "Conditional")
     })
     if ($unsafe.Count -gt 0) {
         throw "El change set incluye borrados o reemplazos. Se detuvo para revisión manual; no se desplegó."
+    }
+    if ($AllowResourceRemoval -and @($rows | Where-Object { $_.Action -in @("Remove", "Delete") }).Count -gt 0) {
+        Write-Host "Se permitió revisar y aplicar las retiradas mostradas; todos los reemplazos siguen bloqueados. Comprueba DeletionPolicy para recursos con datos."
     }
 }
 
@@ -184,7 +189,7 @@ try {
 
     if ($ExecuteChangeSetName) {
         $changeSet = Get-ChangeSet -Name $ExecuteChangeSetName
-        Show-ChangeSet -ChangeSet $changeSet
+        Show-ChangeSet -ChangeSet $changeSet -AllowResourceRemoval:$AllowResourceRemoval
         $answer = Read-Host "Para aplicar exactamente los cambios mostrados, escribe APLICAR"
         if ($answer -cne "APLICAR") {
             throw "Despliegue cancelado; la pila no se modificó."
@@ -240,7 +245,7 @@ try {
     $templateBodyFile = "file://$((Resolve-Path $packagedTemplate).Path)"
     $previousParameterKeys = @($stack.Parameters | ForEach-Object { $_.ParameterKey })
     $previousParameters = @()
-    foreach ($parameterKey in @("WebAppOrigin", "TelegramBotUsername")) {
+    foreach ($parameterKey in @("WebAppOrigin")) {
         if ($previousParameterKeys -contains $parameterKey) {
             $previousParameters += "ParameterKey=$parameterKey,UsePreviousValue=true"
         }
@@ -273,7 +278,7 @@ try {
     }
 
     $changeSet = Get-ChangeSet -Name $changeSetName
-    Show-ChangeSet -ChangeSet $changeSet
+    Show-ChangeSet -ChangeSet $changeSet -AllowResourceRemoval:$AllowResourceRemoval
     Write-Host "Change set preparado: $changeSetName"
     Write-Host "Se creó el plan, pero no se aplicó. Para revisarlo y desplegarlo, ejecuta:"
     Write-Host ".\scripts\deploy-aws.ps1 -ExecuteChangeSetName '$changeSetName' -PublishFrontend"

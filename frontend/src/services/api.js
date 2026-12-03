@@ -99,27 +99,6 @@ export function deleteReceipt(receiptId, type = '') {
   return apiRequest(`/receipts/${encodeURIComponent(receiptId)}${query}`, { method: 'DELETE' })
 }
 
-export function createTelegramLinkCode() {
-  return apiRequest('/telegram/link-code', { method: 'POST', body: JSON.stringify({}) })
-}
-
-export function getTelegramStatus() {
-  return apiRequest('/telegram/status')
-}
-
-export async function listTelegramImports() {
-  const result = await apiRequest('/telegram/imports')
-  return Array.isArray(result.imports) ? result.imports : []
-}
-
-export function deleteTelegramImport(importId) {
-  return apiRequest(`/telegram/imports/${encodeURIComponent(importId)}`, { method: 'DELETE' })
-}
-
-export function unlinkTelegramAccount() {
-  return apiRequest('/telegram/link', { method: 'DELETE' })
-}
-
 export async function listBudgets(month) {
   const query = month ? `?month=${encodeURIComponent(month)}` : ''
   const result = await apiRequest(`/budgets${query}`)
