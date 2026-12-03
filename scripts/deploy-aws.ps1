@@ -238,15 +238,24 @@ try {
     # path after the scheme. Uri.AbsoluteUri turns C:\... into file:///C:/...,
     # which AWS CLI interprets as an invalid /C:/... filesystem path.
     $templateBodyFile = "file://$((Resolve-Path $packagedTemplate).Path)"
+    $previousParameterKeys = @($stack.Parameters | ForEach-Object { $_.ParameterKey })
+    $previousParameters = @()
+    foreach ($parameterKey in @("WebAppOrigin", "TelegramBotUsername")) {
+        if ($previousParameterKeys -contains $parameterKey) {
+            $previousParameters += "ParameterKey=$parameterKey,UsePreviousValue=true"
+        }
+    }
+
     $createArgs = @(
         "cloudformation", "create-change-set", "--stack-name", $StackName,
         "--change-set-name", $changeSetName, "--change-set-type", "UPDATE",
         "--template-body", $templateBodyFile, "--capabilities", "CAPABILITY_NAMED_IAM",
-        "--parameters", "ParameterKey=WebAppOrigin,UsePreviousValue=true",
-        "ParameterKey=TelegramBotUsername,UsePreviousValue=true",
         "--description", "Actualización desde main commit $commit", "--region", $Region,
         "--output", "json"
     )
+    if ($previousParameters.Count -gt 0) {
+        $createArgs += @("--parameters") + $previousParameters
+    }
     Invoke-AwsCli -Arguments $createArgs | Out-Null
     try {
         Invoke-AwsCli -Arguments @(
