@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { listCards, saveCard } from '../services/api.js'
+import { listCards, saveCard, setCardActive } from '../services/api.js'
 import { useTransactions } from '../hooks/useTransactions.js'
 
 const money = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' })
 const initialForm = {
+  type: 'credit',
   name: '',
   issuer: '',
   creditLimit: '',
@@ -15,28 +16,6 @@ const initialForm = {
 function amountOf(value) {
   const amount = Number(value)
   return Number.isFinite(amount) ? amount : 0
-}
-
-function nextPayment(card) {
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-
-  const day = Number(card.paymentDueDay)
-  let year = today.getFullYear()
-  let month = today.getMonth()
-  let lastDay = new Date(year, month + 1, 0).getDate()
-  let dueDate = new Date(year, month, Math.min(day, lastDay))
-
-  if (dueDate < today) {
-    month += 1
-    lastDay = new Date(year, month + 1, 0).getDate()
-    dueDate = new Date(year, month, Math.min(day, lastDay))
-  }
-
-  const days = Math.round((dueDate - today) / 86_400_000)
-  const label = dueDate.toLocaleDateString('es-MX', { day: 'numeric', month: 'short' })
-  const relative = days === 0 ? 'Vence hoy' : days === 1 ? 'Vence mañana' : `Vence en ${days} días`
-  return { days, label, relative }
 }
 
 function currentMonthValue() {
@@ -52,6 +31,7 @@ export default function CardsPage() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [editingCardId, setEditingCardId] = useState('')
+  const [updatingCardId, setUpdatingCardId] = useState('')
   const [form, setForm] = useState(initialForm)
   const [reportMonth, setReportMonth] = useState(currentMonthValue)
 
@@ -85,12 +65,16 @@ export default function CardsPage() {
   }, [])
 
   const cardsWithDates = useMemo(() => cards
-    .map((card) => ({ ...card, payment: nextPayment(card) }))
-    .sort((first, second) => first.payment.days - second.payment.days), [cards])
+    .map((card) => {
+      const type = card.type || 'credit'
+      return { ...card, type, active: card.active !== false }
+    })
+    .sort((first, second) => Number(second.active) - Number(first.active) || first.name.localeCompare(second.name)), [cards])
 
-  const totalLimit = cards.reduce((total, card) => total + amountOf(card.creditLimit), 0)
-  const totalBalance = cards.reduce((total, card) => total + amountOf(card.currentBalance), 0)
-  const nextDue = cardsWithDates[0]
+  const activeCreditCards = cardsWithDates.filter((card) => card.active && card.type === 'credit')
+  const totalLimit = activeCreditCards.reduce((total, card) => total + amountOf(card.creditLimit), 0)
+  const totalBalance = activeCreditCards.reduce((total, card) => total + amountOf(card.currentBalance), 0)
+  const activeCardCount = cardsWithDates.filter((card) => card.active).length
   const cardReports = cards.map((card) => {
     const rows = transactions.filter((item) => item.cardId === card.cardId
       && item.status !== 'planned'
@@ -113,6 +97,7 @@ export default function CardsPage() {
   function startEditing(card) {
     setEditingCardId(card.cardId)
     setForm({
+      type: card.type || 'credit',
       name: card.name || '',
       issuer: card.issuer || '',
       creditLimit: String(card.creditLimit ?? ''),
@@ -135,29 +120,34 @@ export default function CardsPage() {
     const cutoffDay = Number(form.cutoffDay)
     const paymentDueDay = Number(form.paymentDueDay)
 
-    if (!Number.isFinite(creditLimit) || creditLimit <= 0) {
-      setError('El límite de crédito debe ser mayor que cero.')
-      return
-    }
     if (!Number.isFinite(currentBalance) || currentBalance < 0) {
-      setError('El saldo utilizado no puede ser negativo.')
+      setError(form.type === 'credit' ? 'El saldo utilizado no puede ser negativo.' : 'El saldo aproximado no puede ser negativo.')
       return
     }
-    if (![cutoffDay, paymentDueDay].every((day) => Number.isInteger(day) && day >= 1 && day <= 31)) {
-      setError('Las fechas de corte y pago deben ser días del mes entre 1 y 31.')
-      return
+    if (form.type === 'credit') {
+      if (!Number.isFinite(creditLimit) || creditLimit <= 0) {
+        setError('El límite de crédito debe ser mayor que cero.')
+        return
+      }
+      if (![cutoffDay, paymentDueDay].every((day) => Number.isInteger(day) && day >= 1 && day <= 31)) {
+        setError('Las fechas de corte y pago deben ser días del mes entre 1 y 31.')
+        return
+      }
     }
 
     setSaving(true)
     try {
       await saveCard({
         ...(editingCardId ? { cardId: editingCardId } : {}),
+        type: form.type,
         name: form.name.trim(),
         issuer: form.issuer.trim(),
-        creditLimit: creditLimit.toFixed(2),
         currentBalance: currentBalance.toFixed(2),
-        cutoffDay,
-        paymentDueDay,
+        ...(form.type === 'credit' ? {
+          creditLimit: creditLimit.toFixed(2),
+          cutoffDay,
+          paymentDueDay,
+        } : {}),
       })
       await refreshCards(false)
       resetForm()
@@ -169,13 +159,29 @@ export default function CardsPage() {
     }
   }
 
+  async function toggleCardActive(card) {
+    const active = card.active === false
+    setUpdatingCardId(card.cardId)
+    setError('')
+    setNotice('')
+    try {
+      await setCardActive(card.cardId, active)
+      await refreshCards(false)
+      setNotice(active ? 'Tarjeta reactivada.' : 'Tarjeta desactivada. Se conservan sus movimientos anteriores.')
+    } catch (requestError) {
+      setError(requestError.message || 'No se pudo actualizar el estado de la tarjeta.')
+    } finally {
+      setUpdatingCardId('')
+    }
+  }
+
   return (
     <div className="page-stack">
       <section className="page-title-row">
         <div>
-          <span className="eyebrow">FECHAS Y PAGOS</span>
+          <span className="eyebrow">ORGANIZA TUS TARJETAS</span>
           <h1>Tarjetas</h1>
-          <p>Ten presentes tus límites, saldos y fechas importantes.</p>
+          <p>Registra tarjetas de crédito o débito y decide cuáles sigues usando.</p>
         </div>
         <span className="count-pill">{cards.length} {cards.length === 1 ? 'tarjeta' : 'tarjetas'}</span>
       </section>
@@ -199,9 +205,9 @@ export default function CardsPage() {
           <span className="metric-footnote">Límite total menos saldo utilizado</span>
         </article>
         <article className="metric-card">
-          <div className="metric-heading"><span>Próxima fecha límite</span><span className="metric-icon">◷</span></div>
-          <strong className="metric-value">{nextDue ? nextDue.payment.label : '—'}</strong>
-          <span className="metric-footnote">{nextDue ? nextDue.payment.relative : 'Registra una tarjeta para verla'}</span>
+          <div className="metric-heading"><span>Tarjetas activas</span><span className="metric-icon">▤</span></div>
+          <strong className="metric-value">{activeCardCount}</strong>
+          <span className="metric-footnote">Solo estas se ofrecen al registrar movimientos</span>
         </article>
       </section>
 
@@ -222,16 +228,17 @@ export default function CardsPage() {
             <span className="panel-spark">＋</span>
           </div>
           <form className="form-stack" onSubmit={handleSubmit}>
+            <label className="field"><span>Tipo de tarjeta</span><select name="type" onChange={updateField} value={form.type}><option value="credit">Crédito</option><option value="debit">Débito</option></select></label>
             <label className="field"><span>Nombre para identificarla</span><input autoComplete="off" maxLength="80" name="name" onChange={updateField} placeholder="Ej. Tarjeta principal" required value={form.name} /></label>
             <label className="field"><span>Banco o emisor</span><input autoComplete="off" maxLength="60" name="issuer" onChange={updateField} placeholder="Ej. Banco" required value={form.issuer} /></label>
             <div className="form-two-columns">
-              <label className="field"><span>Límite de crédito</span><div className="input-prefix"><span>$</span><input inputMode="decimal" min="0.01" name="creditLimit" onChange={updateField} placeholder="0.00" required step="0.01" type="number" value={form.creditLimit} /></div></label>
-              <label className="field"><span>Saldo utilizado</span><div className="input-prefix"><span>$</span><input inputMode="decimal" min="0" name="currentBalance" onChange={updateField} required step="0.01" type="number" value={form.currentBalance} /></div></label>
+              {form.type === 'credit' && <label className="field"><span>Límite de crédito</span><div className="input-prefix"><span>$</span><input inputMode="decimal" min="0.01" name="creditLimit" onChange={updateField} placeholder="0.00" required step="0.01" type="number" value={form.creditLimit} /></div></label>}
+              <label className="field"><span>{form.type === 'credit' ? 'Saldo utilizado' : 'Saldo aproximado (manual)'}</span><div className="input-prefix"><span>$</span><input inputMode="decimal" min="0" name="currentBalance" onChange={updateField} required step="0.01" type="number" value={form.currentBalance} /></div></label>
             </div>
-            <div className="form-two-columns">
+            {form.type === 'credit' && <div className="form-two-columns">
               <label className="field"><span>Día de corte</span><input inputMode="numeric" max="31" min="1" name="cutoffDay" onChange={updateField} placeholder="1–31" required type="number" value={form.cutoffDay} /></label>
               <label className="field"><span>Día límite de pago</span><input inputMode="numeric" max="31" min="1" name="paymentDueDay" onChange={updateField} placeholder="1–31" required type="number" value={form.paymentDueDay} /></label>
-            </div>
+            </div>}
             <button className="button button-primary button-full" disabled={saving} type="submit">{saving ? 'Guardando…' : editingCardId ? 'Guardar cambios' : 'Guardar tarjeta'}</button>
             {editingCardId && <button className="button button-secondary button-full" onClick={resetForm} type="button">Cancelar edición</button>}
           </form>
@@ -240,7 +247,7 @@ export default function CardsPage() {
 
         <article className="panel cards-list-panel">
           <div className="panel-heading">
-            <div><h2>Tus tarjetas</h2><p>Selecciona una para actualizar su saldo o sus fechas.</p></div>
+            <div><h2>Tus tarjetas</h2><p>Desactiva las que ya no uses; sus movimientos anteriores se conservan.</p></div>
             <button aria-label="Actualizar tarjetas" className="icon-button" onClick={() => refreshCards()} type="button">↻</button>
           </div>
           {loading ? <p className="empty-state">Cargando tarjetas…</p> : cardsWithDates.length === 0 ? (
@@ -253,16 +260,25 @@ export default function CardsPage() {
                 const available = limit - balance
                 const utilization = limit > 0 ? (balance / limit) * 100 : 0
                 const overLimit = utilization > 100
+                const isCredit = card.type === 'credit'
                 return (
-                  <article className={`credit-card${index % 2 ? ' credit-card-alt' : ''}`} key={card.cardId}>
+                  <article className={`credit-card${index % 2 ? ' credit-card-alt' : ''}${card.active ? '' : ' credit-card-inactive'}`} key={card.cardId}>
                     <div className="credit-card-top"><span className="credit-card-brand">{card.issuer}</span><span className="credit-card-chip" aria-hidden="true">▦</span></div>
                     <h3>{card.name}</h3>
-                    <div className="credit-card-balance"><span>Saldo utilizado</span><strong>{money.format(balance)}</strong></div>
-                    <div className="progress-track card-progress"><span className={`progress-fill card-progress-fill${overLimit ? ' card-progress-over' : ''}`} style={{ width: `${Math.min(100, Math.max(balance > 0 ? 4 : 0, utilization))}%` }} /></div>
-                    <div className="credit-card-meta"><span>Disponible<strong className={available < 0 ? 'card-negative' : ''}>{money.format(available)}</strong></span><span>Límite<strong>{money.format(limit)}</strong></span></div>
-                    <div className="credit-card-dates"><span>Corte día {card.cutoffDay}</span><strong>{card.payment.relative} · {card.payment.label}</strong></div>
-                    {overLimit && <p className="card-warning">El saldo supera el límite registrado.</p>}
-                    <button className="card-edit-button" onClick={() => startEditing(card)} type="button">Editar datos</button>
+                    <div className="credit-card-dates"><span>{isCredit ? 'Crédito' : 'Débito'}</span><strong>{card.active ? 'Activa' : 'Desactivada'}</strong></div>
+                    <div className="credit-card-balance"><span>{isCredit ? 'Saldo utilizado' : 'Saldo aproximado'}</span><strong>{money.format(balance)}</strong></div>
+                    {isCredit && <>
+                      <div className="progress-track card-progress"><span className={`progress-fill card-progress-fill${overLimit ? ' card-progress-over' : ''}`} style={{ width: `${Math.min(100, Math.max(balance > 0 ? 4 : 0, utilization))}%` }} /></div>
+                      <div className="credit-card-meta"><span>Disponible<strong className={available < 0 ? 'card-negative' : ''}>{money.format(available)}</strong></span><span>Límite<strong>{money.format(limit)}</strong></span></div>
+                      <div className="credit-card-dates"><span>Día de corte</span><strong>{card.cutoffDay}</strong></div>
+                      <div className="credit-card-dates"><span>Día límite de pago</span><strong>{card.paymentDueDay}</strong></div>
+                      {overLimit && <p className="card-warning">El saldo supera el límite registrado.</p>}
+                    </>}
+                    {!isCredit && <p className="card-warning">Saldo capturado manualmente; no se consulta al banco.</p>}
+                    <div className="receipt-link-actions">
+                      <button className="card-edit-button" onClick={() => startEditing(card)} type="button">Editar datos</button>
+                      <button className="card-edit-button" onClick={() => toggleCardActive(card)} type="button" disabled={updatingCardId === card.cardId}>{updatingCardId === card.cardId ? 'Actualizando…' : card.active ? 'Desactivar' : 'Reactivar'}</button>
+                    </div>
                   </article>
                 )
               })}

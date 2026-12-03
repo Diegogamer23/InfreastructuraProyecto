@@ -1,6 +1,4 @@
-import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { listCards } from '../services/api.js'
 import { useTransactions } from '../hooks/useTransactions.js'
 
 const money = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' })
@@ -18,33 +16,9 @@ function formatDate(value) {
   return new Intl.DateTimeFormat('es-MX', { day: 'numeric', month: 'short' }).format(parsed)
 }
 
-function dateDelta(value, today) {
-  const target = new Date(`${value}T12:00:00`)
-  const start = new Date(`${today}T12:00:00`)
-  return Math.round((target - start) / 86_400_000)
-}
-
-function nextPayment(card, today) {
-  const [year, month, day] = today.split('-').map(Number)
-  let target = new Date(year, month - 1, Math.min(Number(card.paymentDueDay), new Date(year, month, 0).getDate()))
-  if (target < new Date(year, month - 1, day)) {
-    const nextMonth = new Date(year, month, 1)
-    target = new Date(nextMonth.getFullYear(), nextMonth.getMonth(), Math.min(Number(card.paymentDueDay), new Date(nextMonth.getFullYear(), nextMonth.getMonth() + 1, 0).getDate()))
-  }
-  const value = `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}-${String(target.getDate()).padStart(2, '0')}`
-  return { date: value, days: dateDelta(value, today) }
-}
-
 export default function DashboardPage() {
   const { transactions, loading, error, refresh } = useTransactions()
-  const [cards, setCards] = useState([])
-  useEffect(() => {
-    let active = true
-    listCards().then((rows) => { if (active) setCards(rows) }).catch(() => {})
-    return () => { active = false }
-  }, [])
   const localNow = new Date()
-  const todayValue = `${localNow.getFullYear()}-${String(localNow.getMonth() + 1).padStart(2, '0')}-${String(localNow.getDate()).padStart(2, '0')}`
   const actual = transactions.filter((item) => item.status !== 'planned')
   const monthRows = transactions.filter((item) => item.date?.slice(0, 7) === currentMonth)
   const incomeMonth = monthRows.filter((item) => item.status !== 'planned' && item.type === 'income').reduce((sum, item) => sum + amountOf(item), 0)
@@ -58,14 +32,6 @@ export default function DashboardPage() {
   }, {})
   const topCategories = Object.entries(expenseCategories).sort((a, b) => b[1] - a[1]).slice(0, 4)
   const maxCategory = Math.max(1, ...topCategories.map(([, amount]) => amount))
-  const reminders = [
-    ...transactions
-      .filter((item) => item.status === 'planned' && item.date)
-      .map((item) => ({ kind: 'planned', title: item.description || item.category || 'Movimiento previsto', date: item.date, days: dateDelta(item.date, todayValue), amount: amountOf(item) })),
-    ...cards
-      .filter((card) => amountOf(card.currentBalance) > 0 && Number(card.paymentDueDay) >= 1 && Number(card.paymentDueDay) <= 31)
-      .map((card) => ({ kind: 'card', title: `Pago de ${card.name}`, ...nextPayment(card, todayValue), amount: amountOf(card.currentBalance) })),
-  ].filter((item) => item.days <= 7).sort((a, b) => a.days < 0 && b.days < 0 ? b.days - a.days : a.days - b.days).slice(0, 8)
   const completedMonths = [1, 2, 3].map((offset) => {
     const monthDate = new Date(localNow.getFullYear(), localNow.getMonth() - offset, 1)
     const key = `${monthDate.getFullYear()}-${String(monthDate.getMonth() + 1).padStart(2, '0')}`
@@ -121,12 +87,7 @@ export default function DashboardPage() {
       </section>
 
       <section className="dashboard-grid">
-        <article className="panel">
-          <div className="panel-heading"><div><h2>Recordatorios próximos</h2><p>Vencimientos y movimientos previstos</p></div><span className="panel-spark">◷</span></div>
-          {reminders.length ? <div className="transaction-list">{reminders.map((item, index) => <div className="transaction-row" key={`${item.kind}-${item.title}-${item.date}-${index}`}><div className={`transaction-mark ${item.kind === 'card' ? 'mark-expense' : 'mark-income'}`}>{item.kind === 'card' ? '▤' : '◷'}</div><div className="transaction-description"><strong>{item.title}</strong><span>{item.days < 0 ? `Vencido hace ${Math.abs(item.days)} días` : item.days === 0 ? 'Es para hoy' : item.days === 1 ? 'Es para mañana' : `En ${item.days} días`} · {formatDate(item.date)}</span></div><strong className="transaction-amount">{money.format(item.amount)}</strong></div>)}</div> : <div className="empty-state"><strong>No hay recordatorios próximos</strong><p>Al guardar un gasto previsto o una fecha de pago de tarjeta, aparecerá aquí.</p></div>}
-          <p className="data-note">Se muestran al abrir la app; no envían correo ni notificaciones cuando está cerrada.</p>
-        </article>
-        <article className="panel">
+        <article className="panel panel-large">
           <div className="panel-heading"><div><h2>Estimación del próximo mes</h2><p>Promedio de hasta 3 meses completos con registros</p></div><span className="panel-spark">↗</span></div>
           {forecast ? <div className="category-list"><div className="category-item"><div className="category-label"><span>Ingresos estimados</span><strong>{money.format(forecast.income)}</strong></div></div><div className="category-item"><div className="category-label"><span>Gastos estimados</span><strong>{money.format(forecast.expenses)}</strong></div></div><p className="data-note">Cálculo simple con {completedMonths.length} {completedMonths.length === 1 ? 'mes registrado' : 'meses registrados'} entre tus últimos 100 movimientos. No es una predicción garantizada.</p></div> : <div className="empty-state"><strong>Aún falta historial</strong><p>Registra movimientos en meses anteriores para calcular una estimación sencilla.</p></div>}
         </article>

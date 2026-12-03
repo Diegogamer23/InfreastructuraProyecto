@@ -10,16 +10,18 @@ Aplicación web académica para registrar ingresos y gastos, consultar movimient
 - Comprobantes de gastos e ingresos guardados en un bucket S3 privado. Desde el historial se pueden abrir, descargar o quitar.
 - Bandeja opcional de tickets recibidos por Telegram: se vincula una cuenta, se revisa el archivo dentro de la app y se confirma antes de crear el gasto.
 - Cada ingreso o gasto puede asociarse a una tarjeta registrada; el backend comprueba que pertenezca a la cuenta que inició sesión.
-- Reporte mensual por tarjeta, recordatorios en el resumen de la app, proyección sencilla basada en historial y botón para marcar un gasto previsto como realizado.
-- No hay metas, envío de recordatorios por correo, conexión bancaria ni pagos.
+- Tarjetas de crédito o débito; las tarjetas se pueden desactivar sin borrar su historial y solo las activas aparecen al registrar un movimiento.
+- Reporte mensual por tarjeta, proyección sencilla basada en historial y botón para marcar un gasto previsto como realizado.
+- No hay avisos ni recordatorios, conexión bancaria ni pagos.
 
 ## Integraciones añadidas y límites
 
 - **Reconocimiento de tickets:** Tesseract.js lee imágenes y PDF en el navegador. Propone campos para revisar; no garantiza una extracción perfecta y no usa Textract ni Bedrock.
 - **Comprobantes:** S3 privado guarda los adjuntos; Lambda entrega permisos temporales de carga/lectura y vincula cada archivo al movimiento en DynamoDB.
 - **Telegram:** API Gateway recibe el webhook y una Lambda lo valida; DynamoDB conserva la vinculación y la bandeja temporal, S3 guarda tickets pendientes, y SSM Parameter Store guarda el token y secreto del bot como SecureString. La persona confirma el movimiento dentro de la app.
-- **Recordatorios:** aparecen al entrar al resumen para vencimientos de tarjetas y movimientos previstos próximos. No mandan mensajes cuando el sitio está cerrado.
 - **Reporte y estimación:** el reporte usa movimientos asociados a tarjeta; la proyección es el promedio de hasta tres meses completos disponibles. Ambas funciones usan los últimos 100 movimientos que devuelve la API; no son análisis contables garantizados.
+- **Tarjetas:** se pueden registrar como crédito o débito. Para débito, el saldo es manual; no se consulta al banco. Desactivar conserva los movimientos previos y evita elegir esa tarjeta en registros nuevos.
+- **Avisos:** no se implementan alertas ni recordatorios de vencimientos.
 - **Gasto previsto:** al marcarlo realizado, la API lo actualiza una sola vez y conserva la fecha planeada como referencia.
 - **Dominio propio:** pendiente de que el equipo proporcione y controle un dominio. Requiere configurar DNS y un certificado para CloudFront; no se compró ni añadió porque puede generar cargos.
 
@@ -55,7 +57,7 @@ flowchart LR
   Browser -->|JWT| API[API Gateway HTTP]
   API -->|Valida JWT| Cognito
   API --> Tx[Lambda movimientos y comprobantes]
-  API --> Cards[Lambda tarjetas]
+  API --> Cards[Lambda tarjetas: crédito/débito y estado]
   API --> Budgets[Lambda presupuestos]
   Tx --> DB[(DynamoDB movimientos)]
   Cards --> CardsDB[(DynamoDB tarjetas)]

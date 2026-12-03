@@ -144,3 +144,10 @@ export function saveCard(card) {
     body: JSON.stringify(card),
   })
 }
+
+export function setCardActive(cardId, active) {
+  return apiRequest(`/cards/${encodeURIComponent(cardId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ active }),
+  })
+}

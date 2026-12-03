@@ -265,6 +265,7 @@ Resources:
                   - dynamodb:GetItem
                   - dynamodb:PutItem
                   - dynamodb:Query
+                  - dynamodb:UpdateItem
                 Resource: !GetAtt CardsTable.Arn
 
   DemoFunctionLogGroup:
@@ -664,6 +665,15 @@ Resources:
       AuthorizerId: !Ref FinanceJwtAuthorizer
       Target: !Sub "integrations/${CardsIntegration}"
 
+  UpdateCardActiveRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref TransactionsHttpApi
+      RouteKey: "PATCH /cards/{cardId}"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref FinanceJwtAuthorizer
+      Target: !Sub "integrations/${CardsIntegration}"
+
   BudgetsIntegration:
     Type: AWS::ApiGatewayV2::Integration
     Properties:
@@ -708,6 +718,9 @@ Resources:
       - TelegramWebhookRoute
       - GetBudgetsRoute
       - SaveBudgetRoute
+      - GetCardsRoute
+      - CreateCardRoute
+      - UpdateCardActiveRoute
     Properties:
       ApiId: !Ref TransactionsHttpApi
       StageName: "$default"
@@ -764,6 +777,14 @@ Resources:
       Action: lambda:InvokeFunction
       Principal: apigateway.amazonaws.com
       SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${TransactionsHttpApi}/*/POST/cards"
+
+  CardsApiInvokePermissionPatch:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref CardsFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${TransactionsHttpApi}/*/PATCH/cards/*"
 
   BudgetsLambdaExecutionRole:
     Type: AWS::IAM::Role

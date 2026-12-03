@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 
 import boto3
-from boto3.dynamodb.conditions import Key
+from boto3.dynamodb.conditions import Attr, Key
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -84,11 +84,20 @@ def list_cards(user_id):
         ScanIndexForward=False,
         Limit=100,
     )
-    cards = result.get("Items", [])
+    cards = [
+        {**card, "type": card.get("type", "credit"), "active": card.get("active", True)}
+        for card in result.get("Items", [])
+    ]
     return response(200, {"count": len(cards), "cards": cards})
 
 
 def save_card(payload, user_id):
+    supplied_card_id = str(payload.get("cardId", "")).strip()
+    if supplied_card_id and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", supplied_card_id):
+        raise ValueError("cardId tiene un formato no válido.")
+    card_id = supplied_card_id or uuid.uuid4().hex
+    existing = table.get_item(Key={"userId": user_id, "cardId": card_id}).get("Item")
+
     name = str(payload.get("name", "")).strip()
     issuer = str(payload.get("issuer", "")).strip()
     if not name or len(name) > 80:
@@ -96,17 +105,23 @@ def save_card(payload, user_id):
     if not issuer or len(issuer) > 60:
         raise ValueError("issuer es obligatorio y debe tener hasta 60 caracteres.")
 
-    credit_limit = parse_amount(payload.get("creditLimit"), "creditLimit", False)
+    card_type = str(payload.get("type", (existing or {}).get("type", "credit"))).strip().lower()
+    if card_type not in ("credit", "debit"):
+        raise ValueError("type debe ser credit o debit.")
+
     current_balance = parse_amount(payload.get("currentBalance", "0"), "currentBalance", True)
-    cutoff_day = parse_day(payload.get("cutoffDay"), "cutoffDay")
-    payment_due_day = parse_day(payload.get("paymentDueDay"), "paymentDueDay")
+    active = payload.get("active", (existing or {}).get("active", True))
+    if not isinstance(active, bool):
+        raise ValueError("active debe ser verdadero o falso.")
 
-    supplied_card_id = str(payload.get("cardId", "")).strip()
-    if supplied_card_id and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", supplied_card_id):
-        raise ValueError("cardId tiene un formato no válido.")
+    credit_limit = None
+    cutoff_day = None
+    payment_due_day = None
+    if card_type == "credit":
+        credit_limit = parse_amount(payload.get("creditLimit"), "creditLimit", False)
+        cutoff_day = parse_day(payload.get("cutoffDay"), "cutoffDay")
+        payment_due_day = parse_day(payload.get("paymentDueDay"), "paymentDueDay")
 
-    card_id = supplied_card_id or uuid.uuid4().hex
-    existing = table.get_item(Key={"userId": user_id, "cardId": card_id}).get("Item")
     now = (
         datetime.now(timezone.utc)
         .isoformat(timespec="milliseconds")
@@ -117,18 +132,48 @@ def save_card(payload, user_id):
         "cardId": card_id,
         "name": name,
         "issuer": issuer,
-        "creditLimit": credit_limit,
+        "type": card_type,
+        "active": active,
         "currentBalance": current_balance,
-        "cutoffDay": cutoff_day,
-        "paymentDueDay": payment_due_day,
         "createdAt": existing.get("createdAt", now) if existing else now,
         "updatedAt": now,
     }
+    if card_type == "credit":
+        item.update({
+            "creditLimit": credit_limit,
+            "cutoffDay": cutoff_day,
+            "paymentDueDay": payment_due_day,
+        })
     table.put_item(Item=item)
     logger.info("Tarjeta guardada: cardId=%s", card_id)
     status_code = 200 if existing else 201
     message = "Tarjeta actualizada." if existing else "Tarjeta guardada."
     return response(status_code, {"message": message, "card": item})
+
+
+def set_card_active(user_id, card_id, payload):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", card_id):
+        return response(400, {"message": "cardId tiene un formato no válido."})
+    active = payload.get("active")
+    if not isinstance(active, bool):
+        return response(400, {"message": "active debe ser verdadero o falso."})
+
+    now = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    try:
+        result = table.update_item(
+            Key={"userId": user_id, "cardId": card_id},
+            UpdateExpression="SET #active = :active, updatedAt = :updatedAt",
+            ConditionExpression=Attr("cardId").exists(),
+            ExpressionAttributeNames={"#active": "active"},
+            ExpressionAttributeValues={":active": active, ":updatedAt": now},
+            ReturnValues="ALL_NEW",
+        )
+    except Exception as error:
+        if getattr(error, "response", {}).get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return response(404, {"message": "No se encontró esa tarjeta en esta cuenta."})
+        raise
+
+    return response(200, {"message": "Estado de la tarjeta actualizado.", "card": result.get("Attributes", {})})
 
 
 def handler(event, context):
@@ -145,7 +190,14 @@ def handler(event, context):
             return list_cards(user_id)
         if method == "POST":
             return save_card(parse_body(event), user_id)
-        return response(405, {"message": "Método no permitido. Usa GET o POST."})
+        if method == "PATCH":
+            path_parameters = event.get("pathParameters") or {}
+            return set_card_active(
+                user_id,
+                str(path_parameters.get("cardId", "")).strip(),
+                parse_body(event),
+            )
+        return response(405, {"message": "Método no permitido. Usa GET, POST o PATCH."})
     except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as error:
         return response(400, {"message": str(error)})
     except Exception:

@@ -155,10 +155,13 @@ def create_transaction(payload, user_id):
             return response(400, {"message": "cardId tiene un formato no válido."})
         card = cards_table.get_item(
             Key={"userId": user_id, "cardId": card_id},
-            ProjectionExpression="cardId",
+            ProjectionExpression="#cardId, #active",
+            ExpressionAttributeNames={"#cardId": "cardId", "#active": "active"},
         ).get("Item")
         if not card:
             return response(400, {"message": "La tarjeta seleccionada no existe en esta cuenta."})
+        if card.get("active", True) is not True:
+            return response(400, {"message": "La tarjeta seleccionada está desactivada."})
         item["cardId"] = card_id
 
     receipt_id = str(payload.get("receiptId", "")).strip()

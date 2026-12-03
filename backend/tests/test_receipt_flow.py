@@ -130,8 +130,20 @@ class ReceiptApiFlowTests(unittest.TestCase):
         self.table.put_item.assert_not_called()
         self.cards_table.get_item.assert_called_once_with(
             Key={"userId": "user-test-1", "cardId": "someone-elses-card"},
-            ProjectionExpression="cardId",
+            ProjectionExpression="#cardId, #active",
+            ExpressionAttributeNames={"#cardId": "cardId", "#active": "active"},
         )
+
+    def test_inactive_card_cannot_be_associated_with_a_new_movement(self):
+        self.cards_table.get_item.return_value = {"Item": {"cardId": "old-card", "active": False}}
+        saved = handler_module.handler(api_event(
+            "POST /transactions",
+            "POST",
+            {"amount": "125.00", "category": "comida", "cardId": "old-card"},
+        ), None)
+
+        self.assertEqual(saved["statusCode"], 400)
+        self.table.put_item.assert_not_called()
 
     def test_planned_movement_can_be_marked_as_executed_only_once(self):
         self.table.get_item.return_value = {"Item": {"status": "planned"}}

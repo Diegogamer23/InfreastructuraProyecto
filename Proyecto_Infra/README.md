@@ -4,7 +4,7 @@
 
 La plantilla añade soporte para comprobantes privados y persistentes de gastos e ingresos, además de una bandeja opcional de tickets desde Telegram. Estos cambios **aún no están desplegados**: la sesión AWS CLI del entorno caducó y no se actualizó la pila. El frontend requiere publicación aparte en S3/CloudFront. No se ha comprobado el flujo completo con una cuenta Cognito real ni con un bot real.
 
-En el código de esta revisión se añadieron la ruta autenticada `PATCH /transactions/{transactionId}` para ejecutar un movimiento previsto y la validación de que una tarjeta asociada pertenezca al usuario autenticado. También se agregaron reportes por tarjeta, recordatorios dentro de la app y una proyección aritmética; estas últimas funciones se calculan en el frontend y no crean recursos AWS nuevos. Aún necesitan despliegue y verificación en una cuenta real.
+En el código de esta revisión se añadieron la ruta autenticada `PATCH /transactions/{transactionId}` para ejecutar un movimiento previsto, la validación de que una tarjeta asociada pertenezca al usuario autenticado y `PATCH /cards/{cardId}` para activar o desactivar una tarjeta propia. Las tarjetas pueden ser de crédito o débito; las de débito no requieren límite o días de pago. Desactivarlas conserva el historial y evita asociarlas a movimientos nuevos. El reporte mensual por tarjeta y la proyección aritmética se calculan en el frontend y no crean recursos AWS nuevos. **No se implementan avisos ni recordatorios**, de acuerdo con el alcance aprobado. Estos cambios requieren despliegue y verificación en una cuenta real.
 
 La plantilla vigente es `template.yaml`; contiene el backend, Cognito y la infraestructura de Telegram. El hosting de React en S3/CloudFront se gestiona por separado. El scaffold de CDK en `cdk/` no se despliega.
 
@@ -18,8 +18,9 @@ La plantilla vigente es `template.yaml`; contiene el backend, Cognito y la infra
 - El webhook tiene un objetivo de throttling de 5 solicitudes por segundo y ráfaga de 10. API Gateway lo aplica como mejor esfuerzo, no como límite de gasto garantizado.
 - No se usa Textract ni Bedrock. Esta elección evita cobro por documento y evita depender de la suscripción de Textract que falló antes.
 - Un movimiento puede guardar un `cardId`; DemoFunction verifica la tarjeta en `CardsTable` usando el mismo `userId` autenticado. Su rol recibe únicamente `dynamodb:GetItem` en esa tabla.
+- Las tarjetas tienen tipo `credit` o `debit` y estado `active`. La ruta autenticada `PATCH /cards/{cardId}` cambia el estado sin borrar la tarjeta ni los movimientos anteriores. Solo se pueden asociar tarjetas activas a registros nuevos. CardsFunction recibe `dynamodb:UpdateItem` únicamente sobre `CardsTable`.
 - `PATCH /transactions/{transactionId}` cambia un movimiento `planned` a `actual` una sola vez y conserva la fecha planeada en `plannedDate`. La ruta usa el JWT de Cognito y el mismo partition key del usuario.
-- Los recordatorios son internos al resumen de la web; no hay envío por correo/SMS ni una tarea programada cuando la app está cerrada.
+- No hay avisos, alertas ni recordatorios de vencimientos implementados.
 - El reporte por tarjeta y el promedio estimado se calculan en React con los 100 movimientos más recientes. La estimación no usa aprendizaje automático ni debe presentarse como pronóstico garantizado.
 - No se configura un dominio propio. Para eso el equipo debe proporcionar un dominio y configurar DNS y certificado de CloudFront; el registro o algunos servicios relacionados pueden tener costo.
 
@@ -35,7 +36,8 @@ Rutas autenticadas de usuario:
 | `POST /receipts/upload-url` | DemoFunction | Solicitar carga temporal de un comprobante. |
 | `GET /receipts/{receiptId}` | DemoFunction | Solicitar lectura/descarga temporal del comprobante propio. |
 | `DELETE /receipts/{receiptId}` | DemoFunction | Quitar el archivo sin borrar el movimiento. |
-| `GET /cards`, `POST /cards` | CardsFunction | Consultar y guardar tarjetas manuales. |
+| `GET /cards`, `POST /cards` | CardsFunction | Consultar y guardar tarjetas manuales de crédito o débito. |
+| `PATCH /cards/{cardId}` | CardsFunction | Activar o desactivar una tarjeta propia, conservando el historial. |
 | `GET /budgets`, `POST /budgets` | BudgetsFunction | Consultar y guardar presupuestos. |
 | `GET /telegram/status` | DemoFunction | Consultar si hay vínculo. |
 | `POST /telegram/link-code` | DemoFunction | Crear código de vínculo de un solo uso. |
