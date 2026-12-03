@@ -177,6 +177,16 @@ def set_card_active(user_id, card_id, payload):
 
 
 def handler(event, context):
+    request_context = event.get("requestContext") or {}
+    http_context = request_context.get("http") or {}
+    method = str(http_context.get("method", "")).upper()
+    if not method:
+        method = str(event.get("routeKey", "")).split(" ", 1)[0].upper()
+    if os.environ.get("PAUSE_WRITES", "false").strip().lower() == "true" and method in {
+        "POST", "PUT", "PATCH", "DELETE"
+    }:
+        return response(503, {"message": "El servicio está en pausa de escritura por mantenimiento. Intenta más tarde."})
+
     if os.environ.get("DATABASE_MODE", "DYNAMODB").strip().upper() == "AURORA":
         from aurora_cards import handler as aurora_handler
 

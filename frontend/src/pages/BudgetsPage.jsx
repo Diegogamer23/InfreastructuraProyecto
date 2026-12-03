@@ -68,12 +68,15 @@ export default function BudgetsPage() {
 
   const summaries = useMemo(() => budgets.map((budget) => {
     const limit = Number(budget.limitAmount) || 0
-    const spent = spentForCategory(transactions, month, budget.category)
+    const spent = budget.spentAmount == null
+      ? spentForCategory(transactions, month, budget.category)
+      : Number(budget.spentAmount) || 0
     return { ...budget, limit, spent, remaining: limit - spent, progress: limit > 0 ? Math.min(100, (spent / limit) * 100) : 0 }
   }), [budgets, month, transactions])
 
   const totalBudget = summaries.reduce((total, item) => total + item.limit, 0)
   const totalAssignedSpent = summaries.reduce((total, item) => total + item.spent, 0)
+  const hasServerTotals = budgets.length > 0 && budgets.every((budget) => budget.spentAmount != null)
   const categoriesWithoutBudget = useMemo(() => [...new Set(transactions
     .filter((item) => item.date?.startsWith(month) && item.type !== 'income' && item.status !== 'planned')
     .map((item) => item.category?.toLowerCase())
@@ -129,8 +132,8 @@ export default function BudgetsPage() {
       {notice && <div className="alert alert-success" role="status">{notice}</div>}
 
       <section className="metric-grid budget-metrics" aria-label="Resumen de presupuestos">
-        <article className="metric-card metric-featured"><div className="metric-heading"><span>Límite asignado</span><span className="metric-icon icon-purple"><IconCalendar size={17} stroke={1.8} /></span></div><strong className="metric-value">{money.format(totalBudget)}</strong><span className="metric-footnote">Suma de tus límites para este mes</span></article>
-        <article className="metric-card"><div className="metric-heading"><span>Gastado en categorías con límite</span><span className="metric-icon icon-orange"><IconArrowDownRight size={17} stroke={1.8} /></span></div><strong className="metric-value">{transactionsLoading ? '—' : money.format(totalAssignedSpent)}</strong><span className="metric-footnote">Solo gastos reales de este mes</span></article>
+        <article className="metric-card metric-featured"><div className="metric-heading"><span>Presupuesto total</span><span className="metric-icon icon-purple"><IconCalendar size={17} stroke={1.8} /></span></div><strong className="metric-value">{money.format(totalBudget)}</strong><span className="metric-footnote">Suma de los límites de este mes</span></article>
+        <article className="metric-card"><div className="metric-heading"><span>Gastado en categorías con límite</span><span className="metric-icon icon-orange"><IconArrowDownRight size={17} stroke={1.8} /></span></div><strong className="metric-value">{transactionsLoading ? '—' : money.format(totalAssignedSpent)}</strong><span className="metric-footnote">{hasServerTotals ? 'Gastos realizados, sumados en la base' : 'Estimado con hasta los últimos 100 movimientos'}</span></article>
         <article className="metric-card"><div className="metric-heading"><span>Disponible en esos límites</span><span className="metric-icon icon-green"><IconCircleCheck size={17} stroke={1.8} /></span></div><strong className="metric-value">{transactionsLoading ? '—' : money.format(totalBudget - totalAssignedSpent)}</strong><span className="metric-footnote">Puede ser negativo si rebasaste un límite</span></article>
         <article className="metric-card"><div className="metric-heading"><span>Categorías planeadas</span><span className="metric-icon"><IconCategory2 size={17} stroke={1.8} /></span></div><strong className="metric-value">{budgets.length}</strong><span className="metric-footnote">Con un límite para este mes</span></article>
       </section>

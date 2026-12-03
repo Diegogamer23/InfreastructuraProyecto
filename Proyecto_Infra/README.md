@@ -21,6 +21,8 @@ La plantilla vigente es `template.yaml`; contiene el backend y Cognito. El hosti
 - No hay avisos, alertas ni recordatorios de vencimientos implementados.
 - El reporte por tarjeta y el promedio estimado se calculan en React con los 100 movimientos más recientes. La estimación no usa aprendizaje automático ni debe presentarse como pronóstico garantizado.
 - Aurora PostgreSQL se declara opcional con `EnableAuroraDatabase`; las Lambdas cambian entre `DYNAMODB` y `AURORA` mediante `DatabaseMode`. La Lambda `DatabaseMigrationFunction` no tiene ruta HTTP y requiere confirmación manual, pausa de escrituras y copiado verificable. Conserva las tablas DynamoDB y permite restaurar Aurora → DynamoDB antes de revertir.
+- En el esquema relacional, cada movimiento puede apuntar a una tarjeta del mismo usuario y cada gasto puede apuntar al presupuesto de ese usuario, mes y categoría mediante claves foráneas. Los ingresos no reducen el presupuesto de gastos. PostgreSQL calcula el gasto real y el disponible por presupuesto en el backend; la migración compara cantidades y claves sin mostrar datos personales. DynamoDB sigue activo hasta terminar el backfill y el cambio de base.
+- `PauseWrites=true` pone las rutas de cambios en solo lectura (HTTP 503) y hace que la Lambda migradora rechace la operación si la pila no está efectivamente pausada. La secuencia de cambio, reanudación y regreso está en [`relational-migration.md`](relational-migration.md).
 - No se configura un dominio propio. Para eso el equipo debe proporcionar un dominio y configurar DNS y certificado de CloudFront; el registro o algunos servicios relacionados pueden tener costo.
 
 ## Rutas declaradas

@@ -9,6 +9,7 @@ safe before the application cutover.
 
 from datetime import date, datetime, timezone
 from decimal import Decimal
+import json
 import logging
 import os
 
@@ -64,6 +65,16 @@ def date_value(value, fallback=None):
     if value in (None, ""):
         return fallback
     return date.fromisoformat(str(value)[:10])
+
+
+def budget_key_for_transaction(item, budget_keys):
+    """Return the matching user's monthly category budget for an expense."""
+    if str(item.get("type", "expense")).strip().lower() != "expense":
+        return None
+    transaction_date = date_value(item.get("date"))
+    user_id = required_text(item, "userId", "")
+    category = str(item.get("category", "otros")).strip().lower()
+    return budget_keys.get((user_id, transaction_date.strftime("%Y-%m"), category))
 
 
 def migrate_cards(connection, items):
@@ -159,7 +170,7 @@ def migrate_budgets(connection, items):
     return inserted
 
 
-def migrate_transactions(connection, items, cards):
+def migrate_transactions(connection, items, cards, budgets):
     card_keys = {
         (str(card.get("userId", "")), str(card.get("cardId", "")))
         for card in cards
@@ -174,6 +185,15 @@ def migrate_transactions(connection, items, cards):
         raise ValueError(
             f"Migración detenida: {missing_card_references} movimientos apuntan a una tarjeta que no existe."
         )
+
+    budget_keys = {
+        (
+            str(budget.get("userId", "")),
+            str(budget.get("month", "")),
+            str(budget.get("category", "")).strip().lower(),
+        ): str(budget.get("budgetKey", ""))
+        for budget in budgets
+    }
 
     inserted = 0
     cursor = connection.cursor()
@@ -195,14 +215,16 @@ def migrate_transactions(connection, items, cards):
             tax = numeric(item.get("tax"))
             if amount is None or amount <= 0 or (tax is not None and tax < 0):
                 raise ValueError("Hay un movimiento con un monto no válido.")
+            category = str(item.get("category", "otros"))[:60]
+            budget_key = budget_key_for_transaction(item, budget_keys)
             ensure_user(cursor, user_id)
             cursor.execute(
                 """
                 INSERT INTO finance.transactions
                     (user_id, transaction_id, transaction_type, status, amount, tax,
                      category, description, transaction_date, payment_method, created_at,
-                     card_id, planned_date, executed_at, receipt_id, receipt_type, receipt_file_name)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                     card_id, budget_key, planned_date, executed_at, receipt_id, receipt_type, receipt_file_name)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT (user_id, transaction_id) DO UPDATE SET
                     transaction_type = EXCLUDED.transaction_type,
                     status = EXCLUDED.status,
@@ -213,6 +235,7 @@ def migrate_transactions(connection, items, cards):
                     transaction_date = EXCLUDED.transaction_date,
                     payment_method = EXCLUDED.payment_method,
                     card_id = EXCLUDED.card_id,
+                    budget_key = EXCLUDED.budget_key,
                     planned_date = EXCLUDED.planned_date,
                     executed_at = EXCLUDED.executed_at,
                     receipt_id = EXCLUDED.receipt_id,
@@ -226,12 +249,13 @@ def migrate_transactions(connection, items, cards):
                     status,
                     amount,
                     tax,
-                    str(item.get("category", "otros"))[:60],
+                    category,
                     str(item.get("description", ""))[:200],
                     transaction_date,
                     payment_method,
                     iso_timestamp(item.get("createdAt"), datetime.now(timezone.utc).isoformat()),
                     required_text(item, "cardId"),
+                    budget_key,
                     date_value(item.get("plannedDate")),
                     required_text(item, "executedAt"),
                     required_text(item, "receiptId"),
@@ -250,6 +274,22 @@ def count_rows(connection, table_name):
     try:
         cursor.execute(f"SELECT COUNT(*) FROM finance.{table_name}")
         return int(cursor.fetchone()[0])
+    finally:
+        cursor.close()
+
+
+def read_key_set(connection, table_name):
+    """Read only natural keys for exact migration verification."""
+    key_columns = {
+        "cards": "card_id",
+        "transactions": "transaction_id",
+        "budgets": "budget_key",
+    }
+    key_column = key_columns[table_name]
+    cursor = connection.cursor()
+    try:
+        cursor.execute(f"SELECT user_id, {key_column} FROM finance.{table_name}")
+        return {(str(user_id), str(item_key)) for user_id, item_key in cursor.fetchall()}
     finally:
         cursor.close()
 
@@ -349,6 +389,7 @@ def migrate_to_aurora():
             connection,
             source["transactions"],
             source["cards"],
+            source["budgets"],
         )
         target_counts = {
             "cards": count_rows(connection, "cards"),
@@ -356,17 +397,40 @@ def migrate_to_aurora():
             "budgets": count_rows(connection, "budgets"),
         }
         source_counts = {key: len(value) for key, value in source.items()}
-    verified = all(source_counts[key] == target_counts[key] for key in source_counts)
+        source_key_fields = {
+            "cards": "cardId",
+            "transactions": "transactionId",
+            "budgets": "budgetKey",
+        }
+        key_mismatches = {}
+        for table_name, item_key in source_key_fields.items():
+            source_keys = {
+                (str(item.get("userId", "")), str(item.get(item_key, "")))
+                for item in source[table_name]
+            }
+            target_keys = read_key_set(connection, table_name)
+            key_mismatches[table_name] = {
+                "missing": len(source_keys - target_keys),
+                "extra": len(target_keys - source_keys),
+            }
+    verified = all(
+        source_counts[key] == target_counts[key]
+        and key_mismatches[key]["missing"] == 0
+        and key_mismatches[key]["extra"] == 0
+        for key in source_counts
+    )
     logger.info(
-        "Relational backfill completed; source counts=%s; target counts=%s; verified=%s",
+        "Relational backfill completed; source counts=%s; target counts=%s; key mismatches=%s; verified=%s",
         source_counts,
         target_counts,
+        key_mismatches,
         verified,
     )
     return {
         "verified": verified,
         "sourceCounts": source_counts,
         "targetCounts": target_counts,
+        "keyMismatches": key_mismatches,
         "upsertedCounts": {
             "cards": card_count,
             "transactions": transaction_count,
@@ -381,10 +445,11 @@ def handler(event, context):
         event.get("action") not in ("migrate", "rollback")
         or event.get("confirm") != expected_confirmation.get(event.get("action"))
         or event.get("writesPaused") is not True
+        or os.environ.get("PAUSE_WRITES", "false").strip().lower() != "true"
     ):
         return {
             "statusCode": 400,
-            "body": '{"message":"Usa action=migrate/rollback, su confirmación correspondiente y writesPaused=true."}',
+            "body": '{"message":"Pausa PauseWrites en CloudFormation y confirma action, confirmación y writesPaused=true."}',
         }
 
     try:

@@ -16,6 +16,7 @@ Metadata:
       - Las cargas pendientes expiran a los 30 días; los adjuntos asociados permanecen hasta que el usuario los quite.
       - No cambiar DatabaseMode a AURORA hasta completar y verificar el backfill; conservar DynamoDB como respaldo.
       - Antes de migrar o restaurar, pausar escrituras y obtener confirmación explícita de la operación.
+      - PauseWrites=true debe rechazar cambios por API antes de migrar; volver a false solo tras validar el destino.
       - Aurora se crea solo cuando EnableAuroraDatabase=true; usar la configuración Express del Free Plan y nunca actualizar el plan.
     ref:
       - Proyecto_Infra/README.md
@@ -65,6 +66,13 @@ Parameters:
       - "true"
       - "false"
     Description: "Crea una Lambda privada, invocable solo desde AWS CLI, para copiar y verificar los datos."
+  PauseWrites:
+    Type: String
+    Default: "false"
+    AllowedValues:
+      - "true"
+      - "false"
+    Description: "Pone movimientos, tarjetas, presupuestos y cambios de comprobantes en solo lectura durante la migración."
 
 Rules:
   AuroraMustExistBeforeCutover:
@@ -437,6 +445,7 @@ Resources:
           CARDS_TABLE_NAME: !Ref CardsTable
           RECEIPTS_BUCKET_NAME: !Ref ReceiptsBucket
           DATABASE_MODE: !Ref DatabaseMode
+          PAUSE_WRITES: !Ref PauseWrites
           AURORA_HOST: !If [HasAuroraDatabase, !GetAtt AuroraDatabase.Endpoint.Address, ""]
           AURORA_DATABASE: postgres
           AURORA_APP_USER: finanzas_app
@@ -459,6 +468,7 @@ Resources:
         Variables:
           CARDS_TABLE_NAME: !Ref CardsTable
           DATABASE_MODE: !Ref DatabaseMode
+          PAUSE_WRITES: !Ref PauseWrites
           AURORA_HOST: !If [HasAuroraDatabase, !GetAtt AuroraDatabase.Endpoint.Address, ""]
           AURORA_DATABASE: postgres
           AURORA_APP_USER: finanzas_app
@@ -807,6 +817,7 @@ Resources:
         Variables:
           BUDGETS_TABLE_NAME: !Ref BudgetsTable
           DATABASE_MODE: !Ref DatabaseMode
+          PAUSE_WRITES: !Ref PauseWrites
           AURORA_HOST: !If [HasAuroraDatabase, !GetAtt AuroraDatabase.Endpoint.Address, ""]
           AURORA_DATABASE: postgres
           AURORA_APP_USER: finanzas_app
@@ -890,6 +901,7 @@ Resources:
           AURORA_HOST: !GetAtt AuroraDatabase.Endpoint.Address
           AURORA_DATABASE: postgres
           AURORA_ADMIN_USER: postgres
+          PAUSE_WRITES: !Ref PauseWrites
       Code: ../backend/build/migration
 
   BudgetsApiInvokeLambdaPermission:

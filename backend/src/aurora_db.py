@@ -124,6 +124,7 @@ def apply_schema(connection):
             payment_method VARCHAR(10) NOT NULL CHECK (payment_method IN ('cash', 'debit', 'credit', 'transfer')),
             created_at TEXT NOT NULL,
             card_id TEXT,
+            budget_key VARCHAR(80),
             planned_date DATE,
             executed_at TEXT,
             receipt_id TEXT,
@@ -145,8 +146,27 @@ def apply_schema(connection):
             UNIQUE (user_id, month, category)
         )
         """,
+        # Also upgrades an existing partial schema; null means no matching
+        # category/month budget exists for this expense.
+        "ALTER TABLE finance.transactions ADD COLUMN IF NOT EXISTS budget_key VARCHAR(80)",
+        """
+        DO $$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conname = 'transactions_budget_fk'
+                  AND conrelid = 'finance.transactions'::regclass
+            ) THEN
+                ALTER TABLE finance.transactions
+                    ADD CONSTRAINT transactions_budget_fk
+                    FOREIGN KEY (user_id, budget_key)
+                    REFERENCES finance.budgets(user_id, budget_key);
+            END IF;
+        END $$
+        """,
         "CREATE INDEX IF NOT EXISTS transactions_by_user_date ON finance.transactions (user_id, transaction_date DESC, created_at DESC)",
         "CREATE INDEX IF NOT EXISTS transactions_by_user_card_date ON finance.transactions (user_id, card_id, transaction_date DESC) WHERE card_id IS NOT NULL",
+        "CREATE INDEX IF NOT EXISTS transactions_by_user_budget ON finance.transactions (user_id, budget_key, transaction_date DESC) WHERE budget_key IS NOT NULL",
     ]
     cursor = connection.cursor()
     try:

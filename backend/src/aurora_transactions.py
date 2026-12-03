@@ -26,6 +26,7 @@ TRANSACTION_COLUMNS = """
     transaction_type AS type, status, amount, tax, category, description,
     transaction_date AS date, payment_method AS "paymentMethod",
     created_at AS "createdAt", card_id AS "cardId",
+    budget_key AS "budgetKey",
     planned_date AS "plannedDate", executed_at AS "executedAt",
     receipt_id AS "receiptId", receipt_type AS "receiptType",
     receipt_file_name AS "receiptFileName"
@@ -154,21 +155,36 @@ def create_transaction(payload, user_id):
                     if card[0] is not True:
                         return response(400, {"message": "La tarjeta seleccionada está desactivada."})
 
+                budget_key = None
+                if transaction_type == "expense":
+                    cursor.execute(
+                        """
+                        SELECT budget_key FROM finance.budgets
+                        WHERE user_id = %s AND month = %s AND category = %s
+                        """,
+                        (user_id, transaction_date[:7], transaction["category"].lower()),
+                    )
+                    matching_budget = cursor.fetchone()
+                    if matching_budget:
+                        budget_key = matching_budget[0]
+
                 cursor.execute(
                     """
                     INSERT INTO finance.transactions
                         (user_id, transaction_id, transaction_type, status, amount, tax,
                          category, description, transaction_date, payment_method, created_at,
-                         card_id, receipt_id, receipt_type, receipt_file_name)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                         card_id, budget_key, receipt_id, receipt_type, receipt_file_name)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     (
                         user_id, transaction_id, transaction_type, status, amount, tax,
                         transaction["category"], transaction["description"], transaction_date,
-                        payment_method, created_at, card_id or None, receipt_id or None,
+                        payment_method, created_at, card_id or None, budget_key, receipt_id or None,
                         transaction_type if receipt_id else None, receipt_file_name,
                     ),
                 )
+                if budget_key:
+                    transaction["budgetKey"] = budget_key
             finally:
                 cursor.close()
         if receipt_id:
@@ -229,11 +245,20 @@ def execute_planned_transaction(user_id, transaction_id):
                 SET status = 'actual',
                     planned_date = COALESCE(planned_date, transaction_date),
                     transaction_date = %s,
-                    executed_at = %s
+                    executed_at = %s,
+                    budget_key = CASE
+                        WHEN transaction_type = 'expense' THEN (
+                            SELECT budget_key FROM finance.budgets b
+                            WHERE b.user_id = finance.transactions.user_id
+                              AND b.month = to_char(%s::date, 'YYYY-MM')
+                              AND b.category = finance.transactions.category
+                        )
+                        ELSE NULL
+                    END
                 WHERE user_id = %s AND transaction_id = %s AND status = 'planned'
                 RETURNING {TRANSACTION_COLUMNS}
                 """,
-                (local_date, executed_at, user_id, transaction_id),
+                (local_date, executed_at, local_date, user_id, transaction_id),
             )
             transaction = row_dict(cursor, cursor.fetchone())
             if transaction:

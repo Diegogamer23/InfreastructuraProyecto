@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("DynamoDBRelease", "PrepareAurora", "Cutover", "Revert")]
+    [ValidateSet("DynamoDBRelease", "PrepareAurora", "PauseWrites", "Cutover", "ResumeAurora", "PauseAurora", "Revert", "ResumeDynamoDB")]
     [string]$Phase,
     [string]$Region = "us-east-1",
     [string]$StackName = "Proyectoinfrainicial",
@@ -50,6 +50,17 @@ try {
     if ($stack.StackStatus -notin @("CREATE_COMPLETE", "UPDATE_COMPLETE", "UPDATE_ROLLBACK_COMPLETE")) {
         throw "La pila está en estado '$($stack.StackStatus)'. Espera a que quede estable."
     }
+    $currentParameters = @{}
+    foreach ($parameter in $stack.Parameters) { $currentParameters[$parameter.ParameterKey] = $parameter.ParameterValue }
+    if ($Phase -in @("Cutover", "Revert") -and $currentParameters["PauseWrites"] -ne "true") {
+        throw "Antes de $Phase debes aplicar la fase PauseWrites/PauseAurora y verificar el backfill manualmente. No se preparó el change set."
+    }
+    if ($Phase -eq "ResumeAurora" -and ($currentParameters["DatabaseMode"] -ne "AURORA" -or $currentParameters["PauseWrites"] -ne "true")) {
+        throw "ResumeAurora requiere Aurora activa y las escrituras pausadas. No se preparó el change set."
+    }
+    if ($Phase -eq "ResumeDynamoDB" -and ($currentParameters["DatabaseMode"] -ne "DYNAMODB" -or $currentParameters["PauseWrites"] -ne "true")) {
+        throw "ResumeDynamoDB requiere DynamoDB activa y las escrituras pausadas. No se preparó el change set."
+    }
 
     & cfn-lint --non-zero-exit-code error $templatePath
     if ($LASTEXITCODE -ne 0) { throw "cfn-lint encontró errores bloqueantes." }
@@ -70,13 +81,15 @@ try {
         throw "La plantilla empaquetada supera el límite para --template-body."
     }
 
-    $mode = if ($Phase -eq "Cutover") { "AURORA" } else { "DYNAMODB" }
+    $mode = if ($Phase -in @("Cutover", "ResumeAurora", "PauseAurora")) { "AURORA" } else { "DYNAMODB" }
     $enableAurora = if ($Phase -eq "DynamoDBRelease") { "false" } else { "true" }
     $enableMigration = if ($Phase -eq "DynamoDBRelease") { "false" } else { "true" }
+    $pauseWrites = if ($Phase -in @("PauseWrites", "Cutover", "PauseAurora", "Revert")) { "true" } else { "false" }
     $parameters = @(
         "ParameterKey=DatabaseMode,ParameterValue=$mode",
         "ParameterKey=EnableAuroraDatabase,ParameterValue=$enableAurora",
-        "ParameterKey=EnableMigrationRunner,ParameterValue=$enableMigration"
+        "ParameterKey=EnableMigrationRunner,ParameterValue=$enableMigration",
+        "ParameterKey=PauseWrites,ParameterValue=$pauseWrites"
     )
     if (@($stack.Parameters | ForEach-Object { $_.ParameterKey }) -contains "WebAppOrigin") {
         $parameters += "ParameterKey=WebAppOrigin,UsePreviousValue=true"
@@ -120,7 +133,7 @@ try {
     }
 
     Write-Host "Change set preparado: $changeSetName"
-    Write-Host "Fase: $Phase | DatabaseMode=$mode | EnableAuroraDatabase=$enableAurora | EnableMigrationRunner=$enableMigration | no se ejecutó ningún cambio de CloudFormation."
+    Write-Host "Fase: $Phase | DatabaseMode=$mode | EnableAuroraDatabase=$enableAurora | EnableMigrationRunner=$enableMigration | PauseWrites=$pauseWrites | no se ejecutó ningún cambio de CloudFormation."
     if ($Phase -eq "DynamoDBRelease") {
         Write-Host "Esta fase publica los paquetes y rutas manteniendo DynamoDB; no crea Aurora ni recursos de migración."
     } else {

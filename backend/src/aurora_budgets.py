@@ -18,6 +18,10 @@ BUDGET_COLUMNS = """
     user_id AS "userId", budget_key AS "budgetKey", month, category,
     limit_amount AS "limitAmount", updated_at AS "updatedAt"
 """
+BUDGET_AGGREGATE_COLUMNS = """
+    b.user_id AS "userId", b.budget_key AS "budgetKey", b.month, b.category,
+    b.limit_amount AS "limitAmount", b.updated_at AS "updatedAt"
+"""
 
 
 def response(status_code, payload):
@@ -61,12 +65,38 @@ def list_budgets(user_id, month):
         try:
             if month:
                 cursor.execute(
-                    f"SELECT {BUDGET_COLUMNS} FROM finance.budgets WHERE user_id = %s AND month = %s ORDER BY category LIMIT 100",
+                    f"""
+                    SELECT {BUDGET_AGGREGATE_COLUMNS}, COALESCE(SUM(t.amount), 0) AS "spentAmount"
+                    FROM finance.budgets b
+                    LEFT JOIN finance.transactions t
+                      ON t.user_id = b.user_id
+                     AND t.budget_key = b.budget_key
+                     AND t.transaction_type = 'expense'
+                     AND t.status = 'actual'
+                     AND t.transaction_date >= to_date(b.month, 'YYYY-MM')
+                     AND t.transaction_date < (to_date(b.month, 'YYYY-MM') + INTERVAL '1 month')
+                    WHERE b.user_id = %s AND b.month = %s
+                    GROUP BY b.user_id, b.budget_key, b.month, b.category, b.limit_amount, b.updated_at
+                    ORDER BY b.category LIMIT 100
+                    """,
                     (user_id, month),
                 )
             else:
                 cursor.execute(
-                    f"SELECT {BUDGET_COLUMNS} FROM finance.budgets WHERE user_id = %s ORDER BY month DESC, category LIMIT 100",
+                    f"""
+                    SELECT {BUDGET_AGGREGATE_COLUMNS}, COALESCE(SUM(t.amount), 0) AS "spentAmount"
+                    FROM finance.budgets b
+                    LEFT JOIN finance.transactions t
+                      ON t.user_id = b.user_id
+                     AND t.budget_key = b.budget_key
+                     AND t.transaction_type = 'expense'
+                     AND t.status = 'actual'
+                     AND t.transaction_date >= to_date(b.month, 'YYYY-MM')
+                     AND t.transaction_date < (to_date(b.month, 'YYYY-MM') + INTERVAL '1 month')
+                    WHERE b.user_id = %s
+                    GROUP BY b.user_id, b.budget_key, b.month, b.category, b.limit_amount, b.updated_at
+                    ORDER BY b.month DESC, b.category LIMIT 100
+                    """,
                     (user_id,),
                 )
             budgets = [row_dict(cursor, row) for row in cursor.fetchall()]
@@ -109,6 +139,18 @@ def save_budget(payload, user_id):
                 (user_id, budget_key, month, category, limit_amount, updated_at),
             )
             budget = row_dict(cursor, cursor.fetchone())
+            cursor.execute(
+                """
+                UPDATE finance.transactions
+                SET budget_key = %s
+                WHERE user_id = %s
+                  AND transaction_type = 'expense'
+                  AND transaction_date >= to_date(%s, 'YYYY-MM')
+                  AND transaction_date < (to_date(%s, 'YYYY-MM') + INTERVAL '1 month')
+                  AND lower(category) = %s
+                """,
+                (budget_key, user_id, month, month, category),
+            )
         finally:
             cursor.close()
     return response(201, {"message": "Presupuesto guardado.", "budget": budget})

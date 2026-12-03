@@ -73,6 +73,17 @@ class CardApiTests(unittest.TestCase):
         self.assertEqual(update["ExpressionAttributeValues"][":active"], False)
         self.assertEqual(update["ReturnValues"], "ALL_NEW")
 
+    def test_write_pause_blocks_card_changes_during_database_migration(self):
+        with unittest.mock.patch.dict(os.environ, {"PAUSE_WRITES": "true"}):
+            result = cards_module.handler(api_event("POST", {
+                "type": "debit",
+                "name": "Tarjeta",
+                "issuer": "Banco",
+            }), None)
+
+        self.assertEqual(result["statusCode"], 503)
+        self.table.put_item.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
