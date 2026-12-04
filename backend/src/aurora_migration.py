@@ -16,6 +16,7 @@ import os
 import boto3
 
 from aurora_db import apply_schema, db_connection, ensure_application_role, ensure_user
+from migration_audit import compare_rows, normalize_source
 
 
 logger = logging.getLogger()
@@ -72,6 +73,8 @@ def budget_key_for_transaction(item, budget_keys):
     if str(item.get("type", "expense")).strip().lower() != "expense":
         return None
     transaction_date = date_value(item.get("date"))
+    if transaction_date is None:
+        return None
     user_id = required_text(item, "userId", "")
     category = str(item.get("category", "otros")).strip().lower()
     return budget_keys.get((user_id, transaction_date.strftime("%Y-%m"), category))
@@ -204,8 +207,8 @@ def migrate_transactions(connection, items, cards, budgets):
             transaction_type = str(item.get("type", "expense")).strip().lower()
             status = str(item.get("status", "actual")).strip().lower()
             transaction_date = date_value(item.get("date"))
-            if not user_id or not transaction_id or not transaction_date:
-                raise ValueError("Hay un movimiento sin clave o fecha válida.")
+            if not user_id or not transaction_id:
+                raise ValueError("Hay un movimiento sin clave válida.")
             if transaction_type not in ("expense", "income") or status not in ("actual", "planned"):
                 raise ValueError("Hay un movimiento con tipo o estado no reconocido.")
             payment_method = str(item.get("paymentMethod", "cash")).strip().lower()
@@ -233,6 +236,7 @@ def migrate_transactions(connection, items, cards, budgets):
                     category = EXCLUDED.category,
                     description = EXCLUDED.description,
                     transaction_date = EXCLUDED.transaction_date,
+                    created_at = EXCLUDED.created_at,
                     payment_method = EXCLUDED.payment_method,
                     card_id = EXCLUDED.card_id,
                     budget_key = EXCLUDED.budget_key,
@@ -253,7 +257,7 @@ def migrate_transactions(connection, items, cards, budgets):
                     str(item.get("description", ""))[:200],
                     transaction_date,
                     payment_method,
-                    iso_timestamp(item.get("createdAt"), datetime.now(timezone.utc).isoformat()),
+                    required_text(item, "createdAt"),
                     required_text(item, "cardId"),
                     budget_key,
                     date_value(item.get("plannedDate")),
@@ -315,8 +319,8 @@ def dynamodb_item(item):
     }
 
 
-def restore_dynamodb_from_aurora(connection):
-    """Copy Aurora rows back before a rollback; never delete older DynamoDB rows."""
+def read_aurora_data(connection):
+    """Read complete rows internally; callers return only aggregate evidence."""
     rows = {
         "cards": fetch_aurora_rows(
             connection,
@@ -337,49 +341,72 @@ def restore_dynamodb_from_aurora(connection):
             '''SELECT user_id AS "userId", transaction_id AS "transactionId",
                       transaction_type AS type, status, amount, tax, category, description,
                       transaction_date AS date, payment_method AS "paymentMethod",
-                      created_at AS "createdAt", card_id AS "cardId",
+                      created_at AS "createdAt", card_id AS "cardId", budget_key AS "budgetKey",
                       planned_date AS "plannedDate", executed_at AS "executedAt",
                       receipt_id AS "receiptId", receipt_type AS "receiptType",
                       receipt_file_name AS "receiptFileName" FROM finance.transactions''',
         ),
     }
+    return rows
+
+
+def read_dynamodb_data():
+    return {"cards": scan_all(cards_table), "budgets": scan_all(budgets_table),
+            "transactions": scan_all(transactions_table)}
+
+
+def relational_audit(connection):
+    cursor = connection.cursor()
+    try:
+        cursor.execute('''SELECT COUNT(*) FROM finance.transactions t
+            LEFT JOIN finance.cards c ON c.user_id=t.user_id AND c.card_id=t.card_id
+            WHERE t.card_id IS NOT NULL AND c.card_id IS NULL''')
+        cards = int(cursor.fetchone()[0])
+        cursor.execute('''SELECT COUNT(*) FROM finance.transactions t
+            LEFT JOIN finance.budgets b ON b.user_id=t.user_id
+              AND b.month=to_char(t.transaction_date, 'YYYY-MM')
+              AND b.category=lower(trim(t.category)) AND t.transaction_type='expense'
+            WHERE t.budget_key IS DISTINCT FROM b.budget_key''')
+        budgets = int(cursor.fetchone()[0])
+        cursor.execute("SELECT pg_database_size(current_database())")
+        size = int(cursor.fetchone()[0])
+        cursor.execute("SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()")
+        tls = cursor.fetchone()[0] is True
+    finally:
+        cursor.close()
+    return {"invalidCardLinks": cards, "invalidBudgetLinks": budgets,
+            "databaseBytes": size, "tls": tls,
+            "verified": cards == 0 and budgets == 0 and tls and size < 1024**3}
+
+
+def verify_copy(connection, source):
+    target = read_aurora_data(connection)
+    report = compare_rows(source, target)
+    report["relations"] = relational_audit(connection)
+    report["verified"] &= report["relations"]["verified"]
+    # Also exercise the exact DynamoDB serializer without modifying the source.
+    roundtrip = {name: [dynamodb_item(row) for row in rows] for name, rows in target.items()}
+    report["rollbackSerialization"] = compare_rows(target, roundtrip)
+    report["verified"] &= report["rollbackSerialization"]["verified"]
+    return report
+
+
+def restore_dynamodb_from_aurora(connection):
+    """Upsert current Aurora values, then compare every value and natural key."""
+    rows = read_aurora_data(connection)
     target_tables = {
         "cards": cards_table,
         "budgets": budgets_table,
         "transactions": transactions_table,
     }
-    key_fields = {
-        "cards": ("userId", "cardId"),
-        "budgets": ("userId", "budgetKey"),
-        "transactions": ("userId", "transactionId"),
-    }
-    restored_counts = {}
-    verified_counts = {}
     for name, target_table in target_tables.items():
-        source_rows = rows[name]
-        for item in source_rows:
+        for item in rows[name]:
             target_table.put_item(Item=dynamodb_item(item))
-        target_keys = {
-            tuple(str(item[field]) for field in key_fields[name])
-            for item in scan_all(target_table)
-        }
-        expected_keys = {
-            tuple(str(item[field]) for field in key_fields[name])
-            for item in source_rows
-        }
-        restored_counts[name] = len(source_rows)
-        verified_counts[name] = len(target_keys)
-        if not expected_keys.issubset(target_keys):
-            raise RuntimeError(f"No se verificó la restauración de la tabla {name}.")
-    return restored_counts, verified_counts
+    return compare_rows(rows, read_dynamodb_data())
 
 
 def migrate_to_aurora():
-    source = {
-        "cards": scan_all(cards_table),
-        "transactions": scan_all(transactions_table),
-        "budgets": scan_all(budgets_table),
-    }
+    source = normalize_source(read_dynamodb_data(), datetime.now(timezone.utc).isoformat())
     with db_connection(ADMIN_USER) as connection:
         apply_schema(connection)
         ensure_application_role(connection)
@@ -391,58 +418,26 @@ def migrate_to_aurora():
             source["cards"],
             source["budgets"],
         )
-        target_counts = {
-            "cards": count_rows(connection, "cards"),
-            "transactions": count_rows(connection, "transactions"),
-            "budgets": count_rows(connection, "budgets"),
-        }
-        source_counts = {key: len(value) for key, value in source.items()}
-        source_key_fields = {
-            "cards": "cardId",
-            "transactions": "transactionId",
-            "budgets": "budgetKey",
-        }
-        key_mismatches = {}
-        for table_name, item_key in source_key_fields.items():
-            source_keys = {
-                (str(item.get("userId", "")), str(item.get(item_key, "")))
-                for item in source[table_name]
-            }
-            target_keys = read_key_set(connection, table_name)
-            key_mismatches[table_name] = {
-                "missing": len(source_keys - target_keys),
-                "extra": len(target_keys - source_keys),
-            }
-    verified = all(
-        source_counts[key] == target_counts[key]
-        and key_mismatches[key]["missing"] == 0
-        and key_mismatches[key]["extra"] == 0
-        for key in source_counts
-    )
-    logger.info(
-        "Relational backfill completed; source counts=%s; target counts=%s; key mismatches=%s; verified=%s",
-        source_counts,
-        target_counts,
-        key_mismatches,
-        verified,
-    )
-    return {
-        "verified": verified,
-        "sourceCounts": source_counts,
-        "targetCounts": target_counts,
-        "keyMismatches": key_mismatches,
-        "upsertedCounts": {
-            "cards": card_count,
-            "transactions": transaction_count,
-            "budgets": budget_count,
-        },
-    }
+        report = verify_copy(connection, source)
+        if not report["verified"]:
+            connection.rollback()
+        report["upsertedCounts"] = {"cards": card_count, "budgets": budget_count, "transactions": transaction_count}
+    return report
 
 
 def handler(event, context):
-    expected_confirmation = {"migrate": "MIGRAR", "rollback": "RESTAURAR"}
+    if event.get("action") == "preflight":
+        with db_connection(ADMIN_USER) as connection:
+            cursor = connection.cursor()
+            try:
+                cursor.execute("SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()")
+                tls = cursor.fetchone()[0] is True
+            finally:
+                cursor.close()
+        return {"statusCode": 200, "body": json.dumps({"connected": True, "tls": tls})}
+    expected_confirmation = {"migrate": "MIGRAR", "rollback": "RESTAURAR", "verify": "VERIFICAR", "rollback-check": "VERIFICAR"}
     if (
-        event.get("action") not in ("migrate", "rollback")
+        event.get("action") not in expected_confirmation
         or event.get("confirm") != expected_confirmation.get(event.get("action"))
         or event.get("writesPaused") is not True
         or os.environ.get("PAUSE_WRITES", "false").strip().lower() != "true"
@@ -455,29 +450,28 @@ def handler(event, context):
     try:
         if event["action"] == "migrate":
             result = migrate_to_aurora()
+        elif event["action"] == "rollback":
+            with db_connection(ADMIN_USER) as connection:
+                result = restore_dynamodb_from_aurora(connection)
         else:
             with db_connection(ADMIN_USER) as connection:
-                apply_schema(connection)
-                source_counts, target_counts = restore_dynamodb_from_aurora(connection)
-            verified = all(source_counts[key] <= target_counts[key] for key in source_counts)
-            logger.info(
-                "DynamoDB rollback copy completed; source counts=%s; target counts=%s; verified=%s",
-                source_counts,
-                target_counts,
-                verified,
-            )
-            result = {
-                "verified": verified,
-                "sourceCounts": source_counts,
-                "targetCounts": target_counts,
-            }
+                if event["action"] == "verify":
+                    source = normalize_source(read_dynamodb_data(), datetime.now(timezone.utc).isoformat())
+                    result = verify_copy(connection, source)
+                else:
+                    rows = read_aurora_data(connection)
+                    converted = {name: [dynamodb_item(r) for r in items] for name, items in rows.items()}
+                    result = compare_rows(rows, converted)
+                    result["relations"] = relational_audit(connection)
+                    result["verified"] &= result["relations"]["verified"]
         return {
             "statusCode": 200 if result["verified"] else 409,
             "body": json.dumps(result),
         }
-    except Exception:
-        logger.exception("Falló la migración; las tablas DynamoDB no fueron modificadas.")
+    except Exception as error:
+        # PostgreSQL exception details can contain financial values. Never log them.
+        logger.error("Migration action failed; action=%s; errorType=%s", event.get("action"), type(error).__name__)
         return {
             "statusCode": 500,
-            "body": '{"message":"La migración falló. DynamoDB sigue intacto; revisa los logs sin compartir datos financieros."}',
+            "body": json.dumps({"message": "La operación falló; no cambies la base activa. Una restauración puede requerir reintento.", "errorType": type(error).__name__}),
         }

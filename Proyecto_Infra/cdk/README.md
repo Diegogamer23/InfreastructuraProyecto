@@ -1,12 +1,12 @@
 # CDK de Finanzas Claras
 
-Este scaffold da una entrada TypeScript de AWS CDK a la plantilla de infraestructura existente. `CfnInclude` conserva los recursos y sus logical IDs de `../template.yaml`; así evita inventar una segunda versión de la API, Cognito, DynamoDB e IAM. Las tres carpetas de código Lambda se convierten en assets de CDK para que el template sintetizado apunte a paquetes ZIP administrados por CDK.
+Este scaffold da una entrada TypeScript de AWS CDK a la plantilla de infraestructura existente. `CfnInclude` conserva los recursos y sus logical IDs de `../template.yaml`; así evita inventar una segunda versión de la API, Cognito, DynamoDB e IAM. Las cuatro carpetas de paquetes Lambda completos (incluyendo PostgreSQL, certificados TLS y migración) se convierten en assets de CDK para que el template sintetizado apunte a paquetes ZIP administrados por CDK.
 
 ## Sintetizar localmente
 
 Requisitos: Node.js 20 o posterior.
 
-Desde esta carpeta:
+Primero ejecuta `scripts/build-lambda.ps1` desde la raíz para preparar `backend/build`. Después, desde esta carpeta:
 
 ```powershell
 npm ci

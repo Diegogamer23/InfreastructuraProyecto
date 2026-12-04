@@ -11,6 +11,7 @@ const lambdaSources = [
   { logicalId: 'DemoFunction', source: 'transactions' },
   { logicalId: 'CardsFunction', source: 'cards' },
   { logicalId: 'BudgetsFunction', source: 'budgets' },
+  { logicalId: 'DatabaseMigrationFunction', source: 'migration' },
 ] as const
 
 export class FinanzasClarasStack extends cdk.Stack {
@@ -24,7 +25,7 @@ export class FinanzasClarasStack extends cdk.Stack {
 
     for (const { logicalId, source } of lambdaSources) {
       const asset = new s3Assets.Asset(this, `${logicalId}Code`, {
-        path: path.join(repositoryRoot, 'backend', 'src', source),
+        path: path.join(repositoryRoot, 'backend', 'build', source),
         exclude: ['__pycache__', '*.pyc'],
       })
 

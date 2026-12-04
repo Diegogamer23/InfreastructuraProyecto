@@ -128,7 +128,7 @@ def save_card(payload, user_id):
             created_at = (existing or {}).get("createdAt", now)
             ensure_user(cursor, user_id)
             cursor.execute(
-                """
+                f"""
                 INSERT INTO finance.cards
                     (user_id, card_id, name, issuer, card_type, active,
                      current_balance, credit_limit, cutoff_day, payment_due_day,

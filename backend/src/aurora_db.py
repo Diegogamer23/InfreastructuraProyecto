@@ -45,17 +45,19 @@ def connect(db_user=None):
         Region=settings["region"],
     )
     tls = ssl.create_default_context(cafile=certifi.where())
-    return pg8000.dbapi.connect(
-        host=settings["host"],
-        port=settings["port"],
-        database=settings["database"],
-        user=settings["user"],
-        password=token,
-        ssl_context=tls,
-        timeout=5,
-        tcp_keepalive=True,
-        application_name="finanzas-claras",
-    )
+    # Retry only opening a connection, before any SQL or write has been sent.
+    # The gateway can close the first connection while resuming from zero ACU.
+    for attempt, timeout in enumerate((20, 5)):
+        try:
+            return pg8000.dbapi.connect(
+                host=settings["host"], port=settings["port"],
+                database=settings["database"], user=settings["user"],
+                password=token, ssl_context=tls, timeout=timeout,
+                tcp_keepalive=True, application_name="finanzas-claras",
+            )
+        except pg8000.dbapi.InterfaceError as error:
+            if attempt or str(error) != "network error":
+                raise
 
 
 @contextmanager
@@ -120,7 +122,7 @@ def apply_schema(connection):
             tax NUMERIC(16, 2) CHECK (tax IS NULL OR tax >= 0),
             category VARCHAR(60) NOT NULL,
             description VARCHAR(200) NOT NULL DEFAULT '',
-            transaction_date DATE NOT NULL,
+            transaction_date DATE,
             payment_method VARCHAR(10) NOT NULL CHECK (payment_method IN ('cash', 'debit', 'credit', 'transfer')),
             created_at TEXT NOT NULL,
             card_id TEXT,
@@ -149,6 +151,9 @@ def apply_schema(connection):
         # Also upgrades an existing partial schema; null means no matching
         # category/month budget exists for this expense.
         "ALTER TABLE finance.transactions ADD COLUMN IF NOT EXISTS budget_key VARCHAR(80)",
+        # Preserve legacy undated movements without inventing financial dates.
+        "ALTER TABLE finance.transactions ALTER COLUMN transaction_date DROP NOT NULL",
+        "ALTER TABLE finance.transactions ALTER COLUMN created_at DROP NOT NULL",
         """
         DO $$
         BEGIN

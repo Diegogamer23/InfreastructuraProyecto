@@ -251,7 +251,7 @@ def execute_planned_transaction(user_id, transaction_id):
                             SELECT budget_key FROM finance.budgets b
                             WHERE b.user_id = finance.transactions.user_id
                               AND b.month = to_char(%s::date, 'YYYY-MM')
-                              AND b.category = finance.transactions.category
+                              AND b.category = lower(finance.transactions.category)
                         )
                         ELSE NULL
                     END

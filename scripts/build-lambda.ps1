@@ -45,7 +45,8 @@ $packages = @{
     )
     migration = @(
         "aurora_db.py",
-        "aurora_migration.py"
+        "aurora_migration.py",
+        "migration_audit.py"
     )
 }
 

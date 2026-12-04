@@ -2,7 +2,6 @@ import importlib.util
 import json
 import os
 import sys
-import types
 import unittest
 from pathlib import Path
 
@@ -15,14 +14,8 @@ os.environ["TRANSACTIONS_TABLE_NAME"] = "test-transactions-table"
 os.environ["CARDS_TABLE_NAME"] = "test-cards-table"
 os.environ["BUDGETS_TABLE_NAME"] = "test-budgets-table"
 
-# Schema tests only inspect SQL; the local test environment need not install
-# the PostgreSQL driver that is packaged for the Lambda runtime.
-pg8000_module = types.ModuleType("pg8000")
-pg8000_dbapi_module = types.ModuleType("pg8000.dbapi")
-pg8000_dbapi_module.connect = lambda **kwargs: None
-pg8000_module.dbapi = pg8000_dbapi_module
-sys.modules.setdefault("pg8000", pg8000_module)
-sys.modules.setdefault("pg8000.dbapi", pg8000_dbapi_module)
+# Load the real runtime driver; database calls are mocked at the connection boundary.
+import pg8000.dbapi
 
 from aurora_db import apply_schema  # noqa: E402
 from aurora_migration import budget_key_for_transaction, handler as migration_handler, read_key_set  # noqa: E402
